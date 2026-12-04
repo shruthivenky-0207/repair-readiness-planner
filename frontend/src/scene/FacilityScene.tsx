@@ -1,5 +1,7 @@
 import { Canvas } from "@react-three/fiber";
-import { Html, OrbitControls } from "@react-three/drei";
+import { OrbitControls } from "@react-three/drei";
+import { useMemo, useRef } from "react";
+import { LabelOverlay, LabelProjector, type SceneLabel } from "./Labels";
 import type { Part } from "../api/types";
 
 export interface Bin {
@@ -14,7 +16,20 @@ const COLS = 5;
 /** Interior of the new center: one bin per part on three shelving bays. Bin height follows stocked units. */
 export default function FacilityScene({ bins, onPick, selected }: { bins: Bin[]; onPick: (id: string) => void; selected: string | null }) {
   const maxUnits = Math.max(1, ...bins.map((b) => Math.max(b.units, b.compareUnits)));
+  const refs = useRef(new Map<string, HTMLDivElement>());
+  const labels: SceneLabel[] = useMemo(() => bins.map((b, i) => {
+    const col = i % COLS, row = Math.floor(i / COLS);
+    const h = 0.08 + (Math.max(b.units, b.compareUnits) / maxUnits) * 2.6;
+    return {
+      id: b.part.id,
+      pos: [(col - (COLS - 1) / 2) * 2.1, h + 0.45, -2.6 + row * 2.6] as [number, number, number],
+      testId: `bin-${b.part.id}`,
+      className: b.state === "missing" ? "missing" : "",
+      content: <><b>{b.part.id}</b> {b.units}</>,
+    };
+  }), [bins, maxUnits]);
   return (
+    <>
     <Canvas camera={{ position: [0, 7.5, 11], fov: 40 }} shadows dpr={[1, 2]} gl={{ preserveDrawingBuffer: true }}
       onPointerMissed={() => onPick("")} aria-label="3D facility view">
       <color attach="background" args={["#dfe5e9"]} />
@@ -53,15 +68,13 @@ export default function FacilityScene({ bins, onPick, selected }: { bins: Bin[];
                 <meshBasicMaterial color={b.state === "missing" ? "#b23a48" : selected === b.part.id ? "#1f6feb" : "#2e7d4f"} />
               </mesh>
             )}
-            <Html position={[0, Math.max(h, ghost) + 0.35, 0]} center zIndexRange={[10, 0]}>
-              <div className="scene-label" data-testid={`bin-${b.part.id}`}>
-                <b>{b.part.id}</b> {b.units}
-              </div>
-            </Html>
           </group>
         );
       })}
       <OrbitControls makeDefault maxPolarAngle={Math.PI / 2.2} minDistance={5} maxDistance={30} />
+      <LabelProjector labels={labels} refs={refs} />
     </Canvas>
+    <LabelOverlay labels={labels} refs={refs} />
+    </>
   );
 }

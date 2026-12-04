@@ -1,6 +1,7 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Html, OrbitControls, QuadraticBezierLine } from "@react-three/drei";
+import { OrbitControls, QuadraticBezierLine } from "@react-three/drei";
 import { useEffect, useMemo, useRef } from "react";
+import { LabelOverlay, LabelProjector, type SceneLabel } from "./Labels";
 import * as THREE from "three";
 import type { Location, Route } from "../api/types";
 import { STATE_COLORS, locPos, routeCurve, tripFraction } from "./geometry";
@@ -77,7 +78,6 @@ function Facility({
   loc,
   stock,
   backlog,
-  label,
   selected,
   isFocus,
   isDonor,
@@ -86,7 +86,6 @@ function Facility({
   loc: Location;
   stock: StockRow[];
   backlog?: { waiting: number; ready: number };
-  label: string;
   selected: boolean;
   isFocus: boolean;
   isDonor: boolean;
@@ -132,11 +131,11 @@ function Facility({
       )}
       {/* stock rows in front of the building */}
       {stock.map((row, ri) => {
-        const shown = Math.min(row.qty, 12);
+        const shown = Math.min(row.qty, 8);
         return Array.from({ length: shown }, (_, i) => (
           <mesh
             key={`${row.part}-${i}`}
-            position={[-dims[0] / 2 + 0.15 + (i % 12) * 0.19, row.size / 2 + 0.01, dims[2] / 2 + 0.3 + ri * 0.32]}
+            position={[-dims[0] / 2 + 0.18 + i * 0.27, row.size / 2 + 0.01, dims[2] / 2 + 0.35 + ri * 0.4]}
             castShadow
           >
             <boxGeometry args={[row.size * 0.9, row.size, row.size]} />
@@ -146,18 +145,12 @@ function Facility({
       })}
       {/* job pins behind the building: crimson waiting for parts, green parts-ready */}
       {backlog &&
-        Array.from({ length: Math.min(backlog.waiting + backlog.ready, 12) }, (_, i) => (
-          <mesh key={i} position={[-dims[0] / 2 + 0.15 + i * 0.19, 0.22, -dims[2] / 2 - 0.3]}>
-            <cylinderGeometry args={[0.07, 0.07, 0.44, 10]} />
+        Array.from({ length: Math.min(backlog.waiting + backlog.ready, 8) }, (_, i) => (
+          <mesh key={i} position={[-dims[0] / 2 + 0.18 + i * 0.27, 0.3, -dims[2] / 2 - 0.35]}>
+            <cylinderGeometry args={[0.09, 0.09, 0.6, 12]} />
             <meshStandardMaterial color={i < backlog.ready ? STATE_COLORS.go : STATE_COLORS.short} />
           </mesh>
         ))}
-      <Html position={[0, dims[1] + 0.9, 0]} center zIndexRange={[10, 0]}>
-        <div className={`scene-label${isFocus ? " focus" : ""}`} data-testid={`label-${loc.id}`}>
-          <b>{loc.name.replace(" Service Center", "")}</b>
-          {label ? <> {label}</> : null}
-        </div>
-      </Html>
     </group>
   );
 }
@@ -173,12 +166,6 @@ function ShipmentMarker({ s, t, from, to }: { s: SceneShipment; t: number; from:
         <boxGeometry args={[0.5, 0.36, 0.36]} />
         <meshStandardMaterial color={color} />
       </mesh>
-      <Html position={[0, 0.55, 0]} center zIndexRange={[9, 0]}>
-        <div className="scene-label">
-          {s.qty} x {s.part}
-          {s.delayed ? <span className="w"> delayed</span> : null} ETA d{s.eta}
-        </div>
-      </Html>
     </group>
   );
 }
@@ -208,7 +195,34 @@ export default function NetworkScene({ model, t, selected, onSelect, preset, pre
     return [...seen.entries()];
   }, [model.routes, model.disruptedRoutes, model.activeRoutes, byId]);
 
+  const labelRefs = useRef(new Map<string, HTMLDivElement>());
+  const labels: SceneLabel[] = useMemo(() => {
+    const out: SceneLabel[] = model.locations.map((loc) => {
+      const h = loc.kind === "service_center" ? 0.9 : loc.kind === "regional_dc" ? 1.6 : 2.2;
+      const extra = model.labels[loc.id];
+      return {
+        id: `loc-${loc.id}`,
+        pos: [loc.x, h + 0.7, loc.z] as [number, number, number],
+        className: loc.id === model.focus ? "focus" : "",
+        testId: `label-${loc.id}`,
+        content: <><b>{loc.name.replace(" Service Center", "")}</b>{extra ? <> {extra}</> : null}</>,
+      };
+    });
+    for (const s of model.shipments) {
+      if (!(t >= s.dispatch && t < s.eta) || !byId[s.source] || !byId[s.destination]) continue;
+      const p = routeCurve(byId[s.source], byId[s.destination]).getPoint(tripFraction(t, s.dispatch, s.eta));
+      out.push({
+        id: `ship-${s.id}`,
+        pos: [p.x, p.y + 0.55, p.z],
+        testId: `ship-${s.id}`,
+        content: <>{s.qty} x {s.part}{s.delayed ? <span className="w"> delayed</span> : null} ETA d{s.eta}</>,
+      });
+    }
+    return out;
+  }, [model, t, byId]);
+
   return (
+    <>
     <Canvas
       shadows
       dpr={[1, 2]}
@@ -248,7 +262,6 @@ export default function NetworkScene({ model, t, selected, onSelect, preset, pre
           loc={loc}
           stock={model.stock[loc.id] ?? []}
           backlog={model.backlog[loc.id]}
-          label={model.labels[loc.id] ?? ""}
           selected={selected === loc.id}
           isFocus={loc.id === model.focus}
           isDonor={loc.id === model.donor}
@@ -262,6 +275,9 @@ export default function NetworkScene({ model, t, selected, onSelect, preset, pre
       )}
       <OrbitControls makeDefault maxPolarAngle={Math.PI / 2.15} minDistance={4} maxDistance={60} />
       <CameraRig preset={preset} nonce={presetNonce} reducedMotion={reducedMotion} />
+      <LabelProjector labels={labels} refs={labelRefs} />
     </Canvas>
+    <LabelOverlay labels={labels} refs={labelRefs} />
+    </>
   );
 }

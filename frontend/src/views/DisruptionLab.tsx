@@ -9,7 +9,7 @@ import ExplainPanel from "../components/ExplainPanel";
 import { EventLog, Timeline } from "../components/Timeline";
 
 type OptionId = OptionResult["id"];
-const DEFAULT_INPUTS: InterviewRequest = { delay_days: 5, donor_extra_job: false };
+const DEFAULT_INPUTS: InterviewRequest = { delay_days: 5, donor_extra_job: false, demand_extra_jobs: 0 };
 
 export function buildInterviewScene(net: Network, res: InterviewResult, opt: OptionResult, day: number): SceneModel {
   const frame = opt.frames[Math.min(day, opt.frames.length - 1)];
@@ -27,8 +27,8 @@ export function buildInterviewScene(net: Network, res: InterviewResult, opt: Opt
     const act = qty("ACT-DR"), kit = qty(res.snapshot.focus_part);
     if (loc.kind === "service_center" && (act || kit || loc.id === res.snapshot.focus_location)) {
       stock[loc.id] = [
-        { part: "ACT-DR", qty: act, color: STATE_COLORS.actuator, size: 0.17 },
-        { part: "KIT-DR", qty: kit, color: STATE_COLORS.kit, size: 0.12 },
+        { part: "ACT-DR", qty: act, color: STATE_COLORS.actuator, size: 0.24 },
+        { part: "KIT-DR", qty: kit, color: STATE_COLORS.kit, size: 0.17 },
       ];
     }
     labels[loc.id] = act || kit ? `${act} actuators, ${kit} kits` : "";
@@ -159,6 +159,13 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
             <select value={inputs.delay_days} disabled={!result} data-testid="delay-select"
               onChange={(e) => submit({ ...inputs, delay_days: Number(e.target.value) })}>
               {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((d) => <option key={d} value={d}>{d} days</option>)}
+            </select>
+          </label>
+          <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            Walk-in spike
+            <select value={inputs.demand_extra_jobs ?? 0} disabled={!result} data-testid="spike-select"
+              onChange={(e) => submit({ ...inputs, demand_extra_jobs: Number(e.target.value) })}>
+              {[0, 1, 2, 3].map((d) => <option key={d} value={d}>+{d} jobs</option>)}
             </select>
           </label>
           <button className="btn warn" aria-pressed={inputs.donor_extra_job} disabled={!result} onClick={toggleDonor}

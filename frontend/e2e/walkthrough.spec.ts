@@ -59,3 +59,15 @@ test("WebGL fallback renders the same run as a 2D map", async ({ page }) => {
   await expect(page.getByTestId("fallback-badge")).toBeVisible();
   await expect(page.getByTestId("qty-transfer")).toHaveText("3");
 });
+
+test("walk-in spike: expedite sends only kits that complete a job", async ({ page }) => {
+  await page.goto("/?view=lab");
+  await page.getByTestId("load-interview").click();
+  await expect(page.getByTestId("qty-expedite")).toHaveText("5");
+  await page.getByTestId("spike-select").selectOption("2");
+  await expect(page.getByTestId("run-line")).toBeVisible();
+  // two walk-ins arrive with no actuators left, so expedite still sends five kits
+  await expect(page.getByTestId("qty-expedite")).toHaveText("5");
+  await expect(page.getByTestId("earlier-expedite")).toHaveText("5");
+  await expect(page.getByText("PRR-X1")).toBeVisible();
+});

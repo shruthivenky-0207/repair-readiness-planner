@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { SimEvent } from "../api/types";
 
 interface TL {
@@ -26,10 +27,16 @@ function reducedStep() {
   return 0.05;
 }
 
+const KEY_KINDS = new Set(["dispatch", "delay", "receipt", "ready", "rejected"]);
+
 export function EventLog({ events, t, locName }: { events: SimEvent[]; t: number; locName: (id: string) => string }) {
-  const shown = events.filter((e) => e.kind !== "request" || e.day <= 0 || e.location !== "");
+  const [all, setAll] = useState(false);
+  const shown = all ? events : events.filter((e) => KEY_KINDS.has(e.kind));
   return (
     <div className="events" aria-label="Event timeline">
+      <label className="small muted" style={{ float: "right" }}>
+        <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show requests and completions
+      </label>
       <ol>
         {shown.map((e, i) => (
           <li key={i} className={e.day <= t ? "past" : "future"}>

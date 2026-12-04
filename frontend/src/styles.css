@@ -169,3 +169,5 @@ table.cmp col.rec { background: #edf6f0; }
 @media (prefers-reduced-motion: reduce) {
   .loading-bar { animation: none; }
 }
+.scene-label.missing { border-color: var(--short); color: var(--short); }
+table.cmp td:not(:first-child) { white-space: nowrap; }
