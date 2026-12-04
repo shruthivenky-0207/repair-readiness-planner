@@ -102,6 +102,40 @@ def run_replenishment(req: ReplenishmentRequest) -> RunEnvelope:
     return RunEnvelope(run=meta, result=result)
 
 
+@app.get("/api/benchmarks/latest")
+def latest_benchmark(include_rows: bool = False) -> dict:
+    data = get_store().latest_benchmark()
+    if data is None:
+        raise HTTPException(404, "No saved benchmark. Run: cd backend && uv run python -m rrp.cli benchmark")
+    out = {k: v for k, v in data.items() if k not in ("replays",) and (include_rows or k != "rows")}
+    out["replay_seeds"] = sorted(int(s) for s in data.get("replays", {}))
+    out["held_out_seed_list"] = sorted({r["seed"] for r in data.get("rows", [])})
+    return out
+
+
+@app.get("/api/benchmarks/replay/{seed}")
+def benchmark_replay(seed: int) -> dict:
+    """Replay one held-out seed for all three policies with the frozen Q-table, with full decision traces."""
+    from rrp.data.fixtures import RESULTS_DIR
+    from rrp.learning.benchmark import POLICIES, evaluate_one
+    from rrp.learning.env import RewardWeights, make_spec
+    import json as _json
+
+    data = get_store().latest_benchmark()
+    if data is None:
+        raise HTTPException(404, "No saved benchmark")
+    lo, hi = data["config"]["held_out_seeds"]
+    if not lo <= seed <= hi:
+        raise HTTPException(422, f"Seed must be a held-out seed between {lo} and {hi}")
+    cached = data.get("replays", {}).get(str(seed))
+    if cached is None:
+        q = _json.loads((RESULTS_DIR / "q_policy.json").read_text())
+        w = RewardWeights(**q["reward_weights"])
+        cached = {p: evaluate_one(seed, p, q["q_table"], w, trace=True) for p in POLICIES}
+    return {"seed": seed, "spec": make_spec(seed).as_dict(), "policies": cached,
+            "benchmark_created": data.get("created_at"), "config": data["config"]}
+
+
 @app.get("/api/runs")
 def list_runs(limit: int = 25) -> list[dict]:
     return get_store().list_runs(min(max(limit, 1), 200))
