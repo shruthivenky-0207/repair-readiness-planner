@@ -1,0 +1,61 @@
+import { expect, test } from "@playwright/test";
+
+// The interview walkthrough, driven through the real UI against the real API.
+test("interview scenario: delay, compare, add donor repair", async ({ page }) => {
+  await page.goto("/?view=lab");
+  await page.getByTestId("load-interview").click();
+
+  // opening state: six actuators, one kit, one job parts-ready
+  await expect(page.getByTestId("ready-count")).toContainText("1 of 6 jobs parts-ready");
+  await expect(page.getByTestId("run-line")).toContainText(/run-\d{5}/);
+
+  // option comparison derived by the backend
+  await expect(page.getByTestId("qty-transfer")).toHaveText("3");
+  await expect(page.getByTestId("qty-expedite")).toHaveText("5");
+  await expect(page.getByTestId("earlier-transfer")).toHaveText("3");
+  await expect(page.getByTestId("earlier-expedite")).toHaveText("5");
+  await expect(page.getByTestId("freight-transfer")).toHaveText("$45");
+  await expect(page.getByTestId("freight-expedite")).toHaveText("$240");
+  await expect(page.getByTestId("pairwise")).toContainText("$195");
+  await expect(page.getByTestId("donor-feasible")).toContainText("3 kits");
+  await expect(page.getByTestId("recommendation")).toContainText("Transfer");
+
+  // replay the transfer: by day 1 four jobs are parts-ready
+  await page.getByTestId("option-transfer").click();
+  await page.getByTestId("scrubber").fill("1");
+  await expect(page.getByTestId("ready-count")).toContainText("4 of 6");
+  await page.getByTestId("option-expedite").click();
+  await expect(page.getByTestId("ready-count")).toContainText("6 of 6");
+
+  // add a donor repair: transferable quantity drops from three to two
+  const firstRun = await page.getByTestId("run-line").textContent();
+  await page.getByTestId("add-donor-repair").click();
+  await expect(page.getByTestId("donor-change")).toContainText("fell from 3 to 2");
+  await expect(page.getByTestId("run-line")).not.toHaveText(firstRun ?? "");
+  await expect(page.getByTestId("qty-transfer")).toHaveText("2");
+  await expect(page.getByTestId("earlier-transfer")).toHaveText("2");
+  await expect(page.getByTestId("recommendation")).toContainText("Expedite");
+
+  // explanation grounded in the active run
+  await page.getByTestId("explain-why_transfer_qty").click();
+  await expect(page.getByTestId("explain-answer")).toContainText("6 unreserved on hand - 3 committed");
+  await expect(page.getByTestId("explain-answer")).toContainText("from 3 to 2");
+});
+
+test("keyboard controls drive the walkthrough", async ({ page }) => {
+  await page.goto("/?view=lab");
+  await page.locator("body").press("l");
+  await expect(page.getByTestId("qty-transfer")).toHaveText("3");
+  await page.locator("body").press("3");
+  await expect(page.getByTestId("option-expedite")).toHaveAttribute("aria-pressed", "true");
+  await page.locator("body").press("d");
+  await expect(page.getByTestId("qty-transfer")).toHaveText("2");
+});
+
+test("WebGL fallback renders the same run as a 2D map", async ({ page }) => {
+  await page.goto("/?view=lab&webgl=off");
+  await page.getByTestId("load-interview").click();
+  await expect(page.getByTestId("webgl-fallback")).toBeVisible();
+  await expect(page.getByTestId("fallback-badge")).toBeVisible();
+  await expect(page.getByTestId("qty-transfer")).toHaveText("3");
+});

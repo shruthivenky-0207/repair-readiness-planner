@@ -1,0 +1,41 @@
+{
+  "_note": "Synthetic interview walkthrough inputs. Outputs are computed by the simulator, never stored here.",
+  "id": "interview",
+  "name": "Delayed mounting kits at Prairie Ridge",
+  "horizon_days": 10,
+  "focus_location": "SC-PRR",
+  "focus_part": "KIT-DR",
+  "donor_location": "SC-CDH",
+  "job_day_cost": 15,
+  "inventory": [
+    {"location": "SC-PRR", "part": "ACT-DR", "on_hand": 6},
+    {"location": "SC-PRR", "part": "KIT-DR", "on_hand": 1},
+    {"location": "SC-CDH", "part": "ACT-DR", "on_hand": 4},
+    {"location": "SC-CDH", "part": "KIT-DR", "on_hand": 6},
+    {"location": "DC-TRN", "part": "ACT-DR", "on_hand": 20},
+    {"location": "DC-TRN", "part": "KIT-DR", "on_hand": 40}
+  ],
+  "reserves": [
+    {"location": "SC-CDH", "part": "KIT-DR", "protected_qty": 1}
+  ],
+  "shipments": [
+    {"id": "SH-1001", "route": "R-TRN-PRR-STD", "part": "KIT-DR", "qty": 5, "dispatch_day": -1, "eta_day": 2, "note": "Normal mounting kit replenishment"}
+  ],
+  "jobs": [
+    {"id": "PRR-J1", "location": "SC-PRR", "repair_type": "RT-DOOR", "vehicle_group": "V-SED", "requested_day": 0, "label": "Sedan, rear left door"},
+    {"id": "PRR-J2", "location": "SC-PRR", "repair_type": "RT-DOOR", "vehicle_group": "V-XOV", "requested_day": 0, "label": "Crossover, front right door"},
+    {"id": "PRR-J3", "location": "SC-PRR", "repair_type": "RT-DOOR", "vehicle_group": "V-SED", "requested_day": 0, "label": "Sedan, front left door"},
+    {"id": "PRR-J4", "location": "SC-PRR", "repair_type": "RT-DOOR", "vehicle_group": "V-XOV", "requested_day": 0, "label": "Crossover, rear right door"},
+    {"id": "PRR-J5", "location": "SC-PRR", "repair_type": "RT-DOOR", "vehicle_group": "V-SED", "requested_day": 0, "label": "Sedan, rear right door"},
+    {"id": "PRR-J6", "location": "SC-PRR", "repair_type": "RT-DOOR", "vehicle_group": "V-XOV", "requested_day": 0, "label": "Crossover, front left door"},
+    {"id": "CDH-J1", "location": "SC-CDH", "repair_type": "RT-DOOR", "vehicle_group": "V-SED", "requested_day": 3, "label": "Donor scheduled repair"},
+    {"id": "CDH-J2", "location": "SC-CDH", "repair_type": "RT-DOOR", "vehicle_group": "V-XOV", "requested_day": 5, "label": "Donor scheduled repair"}
+  ],
+  "donor_extra_job": {"id": "CDH-J3", "location": "SC-CDH", "repair_type": "RT-DOOR", "vehicle_group": "V-SED", "requested_day": 4, "label": "Added donor repair"},
+  "disruption": {"shipment_id": "SH-1001", "delay_days": 5},
+  "options": [
+    {"id": "wait", "label": "Wait for delayed shipment"},
+    {"id": "transfer", "label": "Transfer from Cedar Hollow", "route": "R-CDH-PRR-XFR"},
+    {"id": "expedite", "label": "Expedite from Trinity DC", "route": "R-TRN-PRR-EXP"}
+  ]
+}

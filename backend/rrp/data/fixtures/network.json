@@ -1,0 +1,78 @@
+{
+  "_note": "Synthetic network. All locations, parts, costs, and lead times are fictional and do not describe any real company.",
+  "locations": [
+    {"id": "SC-PRR", "name": "Prairie Ridge Service Center", "kind": "service_center", "x": 0, "z": 0, "storage_capacity": 220, "description": "New North Texas center opening this quarter"},
+    {"id": "SC-CDH", "name": "Cedar Hollow Service Center", "kind": "service_center", "x": -7, "z": 3, "storage_capacity": 260, "description": "Established nearby center, usual transfer donor"},
+    {"id": "SC-BRZ", "name": "Brazos Bend Service Center", "kind": "service_center", "x": 6, "z": 6, "storage_capacity": 240, "description": "Comparable center used for repair rate estimates"},
+    {"id": "DC-TRN", "name": "Trinity Regional DC", "kind": "regional_dc", "x": 3, "z": -9, "storage_capacity": 5000, "description": "Regional distribution center serving all three centers"},
+    {"id": "DC-GLF", "name": "Gulf Upstream DC", "kind": "upstream_dc", "x": 12, "z": -18, "storage_capacity": 50000, "description": "Upstream DC that replenishes the regional DC"}
+  ],
+  "routes": [
+    {"id": "R-TRN-PRR-STD", "source": "DC-TRN", "destination": "SC-PRR", "mode": "standard", "lead_days": 3, "freight_fixed": 20, "freight_per_unit": 2},
+    {"id": "R-TRN-PRR-EXP", "source": "DC-TRN", "destination": "SC-PRR", "mode": "expedite", "lead_days": 1, "freight_fixed": 40, "freight_per_unit": 40},
+    {"id": "R-TRN-CDH-STD", "source": "DC-TRN", "destination": "SC-CDH", "mode": "standard", "lead_days": 3, "freight_fixed": 20, "freight_per_unit": 2},
+    {"id": "R-TRN-CDH-EXP", "source": "DC-TRN", "destination": "SC-CDH", "mode": "expedite", "lead_days": 1, "freight_fixed": 40, "freight_per_unit": 40},
+    {"id": "R-TRN-BRZ-STD", "source": "DC-TRN", "destination": "SC-BRZ", "mode": "standard", "lead_days": 3, "freight_fixed": 20, "freight_per_unit": 2},
+    {"id": "R-TRN-BRZ-EXP", "source": "DC-TRN", "destination": "SC-BRZ", "mode": "expedite", "lead_days": 1, "freight_fixed": 40, "freight_per_unit": 40},
+    {"id": "R-CDH-PRR-XFR", "source": "SC-CDH", "destination": "SC-PRR", "mode": "transfer", "lead_days": 1, "freight_fixed": 45, "freight_per_unit": 0},
+    {"id": "R-PRR-CDH-XFR", "source": "SC-PRR", "destination": "SC-CDH", "mode": "transfer", "lead_days": 1, "freight_fixed": 45, "freight_per_unit": 0},
+    {"id": "R-BRZ-PRR-XFR", "source": "SC-BRZ", "destination": "SC-PRR", "mode": "transfer", "lead_days": 2, "freight_fixed": 60, "freight_per_unit": 0},
+    {"id": "R-GLF-TRN-STD", "source": "DC-GLF", "destination": "DC-TRN", "mode": "standard", "lead_days": 5, "freight_fixed": 150, "freight_per_unit": 0.5}
+  ],
+  "parts": [
+    {"id": "ACT-DR", "name": "Door actuator assembly", "unit_cost": 310, "pack_size": 1, "storage_per_unit": 2.0, "criticality": "high", "color": "#4f7cac"},
+    {"id": "KIT-DR", "name": "Actuator mounting kit", "unit_cost": 18, "pack_size": 1, "storage_per_unit": 0.2, "criticality": "high", "color": "#d98c2b"},
+    {"id": "PAD-A", "name": "Brake pad set, group A", "unit_cost": 85, "pack_size": 2, "storage_per_unit": 0.8, "criticality": "high", "color": "#7a8b99"},
+    {"id": "PAD-B", "name": "Brake pad set, group B", "unit_cost": 110, "pack_size": 2, "storage_per_unit": 1.0, "criticality": "high", "color": "#5d6d7a"},
+    {"id": "BRK-HW", "name": "Brake hardware kit", "unit_cost": 12, "pack_size": 4, "storage_per_unit": 0.1, "criticality": "medium", "color": "#b5651d"},
+    {"id": "ARM-F", "name": "Front control arm", "unit_cost": 240, "pack_size": 1, "storage_per_unit": 3.0, "criticality": "medium", "color": "#3c6e71"},
+    {"id": "BUSH-KIT", "name": "Control arm bushing kit", "unit_cost": 22, "pack_size": 2, "storage_per_unit": 0.2, "criticality": "medium", "color": "#9c6644"},
+    {"id": "FAST-M8", "name": "M8 flange fastener", "unit_cost": 3, "pack_size": 20, "storage_per_unit": 0.01, "criticality": "low", "color": "#a3a3a3"},
+    {"id": "HV-CONT", "name": "High-voltage contactor", "unit_cost": 520, "pack_size": 1, "storage_per_unit": 1.5, "criticality": "high", "color": "#8e3b46"},
+    {"id": "HV-SEAL", "name": "Contactor seal kit", "unit_cost": 9, "pack_size": 5, "storage_per_unit": 0.05, "criticality": "high", "color": "#c97b84"},
+    {"id": "CAM-MOD", "name": "Front camera module", "unit_cost": 210, "pack_size": 1, "storage_per_unit": 0.5, "criticality": "medium", "color": "#6a4c93"},
+    {"id": "CAM-BRKT", "name": "Camera bracket", "unit_cost": 8, "pack_size": 4, "storage_per_unit": 0.05, "criticality": "medium", "color": "#9d8ac7"},
+    {"id": "TPMS-A", "name": "Tire pressure sensor, 315 MHz", "unit_cost": 45, "pack_size": 4, "storage_per_unit": 0.1, "criticality": "low", "color": "#5b8e7d"},
+    {"id": "TPMS-B", "name": "Tire pressure sensor, universal", "unit_cost": 52, "pack_size": 4, "storage_per_unit": 0.1, "criticality": "low", "color": "#8cb369"},
+    {"id": "VSTEM", "name": "Valve stem kit", "unit_cost": 4, "pack_size": 10, "storage_per_unit": 0.02, "criticality": "low", "color": "#c2b280"}
+  ],
+  "vehicle_groups": [
+    {"id": "V-SED", "name": "Sedan platform", "description": "Fictional compact sedan platform"},
+    {"id": "V-XOV", "name": "Crossover platform", "description": "Fictional mid-size crossover platform"},
+    {"id": "V-TRK", "name": "Pickup platform", "description": "Fictional light pickup platform"}
+  ],
+  "repair_types": [
+    {"id": "RT-DOOR", "name": "Door actuator replacement", "weight": 1.0, "vehicle_groups": ["V-SED", "V-XOV"],
+     "slots": [
+       {"slot": "actuator", "qty": 1, "compatible": {"V-SED": ["ACT-DR"], "V-XOV": ["ACT-DR"]}},
+       {"slot": "mounting kit", "qty": 1, "compatible": {"V-SED": ["KIT-DR"], "V-XOV": ["KIT-DR"]}}
+     ]},
+    {"id": "RT-BRAKE", "name": "Brake pad service", "weight": 1.5, "vehicle_groups": ["V-SED", "V-XOV", "V-TRK"],
+     "slots": [
+       {"slot": "pad set", "qty": 1, "compatible": {"V-SED": ["PAD-A"], "V-XOV": ["PAD-A"], "V-TRK": ["PAD-B"]}},
+       {"slot": "hardware", "qty": 1, "compatible": {"V-SED": ["BRK-HW"], "V-XOV": ["BRK-HW"], "V-TRK": ["BRK-HW"]}}
+     ]},
+    {"id": "RT-ARM", "name": "Front control arm replacement", "weight": 1.2, "vehicle_groups": ["V-XOV", "V-TRK"],
+     "slots": [
+       {"slot": "control arm", "qty": 1, "compatible": {"V-XOV": ["ARM-F"], "V-TRK": ["ARM-F"]}},
+       {"slot": "bushings", "qty": 1, "compatible": {"V-XOV": ["BUSH-KIT"], "V-TRK": ["BUSH-KIT"]}},
+       {"slot": "fasteners", "qty": 4, "compatible": {"V-XOV": ["FAST-M8"], "V-TRK": ["FAST-M8"]}}
+     ]},
+    {"id": "RT-HV", "name": "High-voltage contactor replacement", "weight": 2.0, "vehicle_groups": ["V-SED", "V-XOV", "V-TRK"],
+     "slots": [
+       {"slot": "contactor", "qty": 1, "compatible": {"V-SED": ["HV-CONT"], "V-XOV": ["HV-CONT"], "V-TRK": ["HV-CONT"]}},
+       {"slot": "seal", "qty": 1, "compatible": {"V-SED": ["HV-SEAL"], "V-XOV": ["HV-SEAL"], "V-TRK": ["HV-SEAL"]}}
+     ]},
+    {"id": "RT-CAM", "name": "Front camera replacement", "weight": 1.3, "vehicle_groups": ["V-SED", "V-XOV"],
+     "slots": [
+       {"slot": "camera", "qty": 1, "compatible": {"V-SED": ["CAM-MOD"], "V-XOV": ["CAM-MOD"]}},
+       {"slot": "bracket", "qty": 1, "compatible": {"V-SED": ["CAM-BRKT"], "V-XOV": ["CAM-BRKT"]}},
+       {"slot": "fasteners", "qty": 2, "compatible": {"V-SED": ["FAST-M8"], "V-XOV": ["FAST-M8"]}}
+     ]},
+    {"id": "RT-TPMS", "name": "Tire pressure sensor replacement", "weight": 0.6, "vehicle_groups": ["V-SED", "V-XOV", "V-TRK"],
+     "slots": [
+       {"slot": "sensor", "qty": 1, "compatible": {"V-SED": ["TPMS-A", "TPMS-B"], "V-XOV": ["TPMS-B"], "V-TRK": ["TPMS-B"]}},
+       {"slot": "valve stem", "qty": 1, "compatible": {"V-SED": ["VSTEM"], "V-XOV": ["VSTEM"], "V-TRK": ["VSTEM"]}}
+     ]}
+  ]
+}
