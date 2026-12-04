@@ -83,7 +83,7 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
         {res.loading && <div className="loading-bar" />}
         <Stage model={model} t={tl.t} selected={selected} onSelect={setSelected} reducedMotion={reducedMotion}
           preset={preset} setPreset={setPreset} presetNonce={nonce} bumpNonce={() => setNonce((n) => n + 1)}
-          presets={["network", "focus", "dc"]}
+          presets={["network", "focus", "dc"]} runId={res.data?.run.run_id}
           legend={<div className="legend">
             <span><i style={{ background: STATE_COLORS.stock }} />Replenishment in transit</span>
             <span><i style={{ background: STATE_COLORS.delay }} />Slower than quoted lead time</span>

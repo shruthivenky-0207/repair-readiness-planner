@@ -171,3 +171,10 @@ table.cmp col.rec { background: #edf6f0; }
 }
 .scene-label.missing { border-color: var(--short); color: var(--short); }
 table.cmp td:not(:first-child) { white-space: nowrap; }
+.reduce-motion .loading-bar { animation: none; background: var(--ink); opacity: 0.4; }
+.reduce-motion * { transition: none !important; }
+.donor-pill { font-size: 0.9rem; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--panel-2); }
+.donor-pill b { font-size: 1.1rem; }
+.donor-pill s { color: var(--muted); margin-right: 2px; }
+.donor-pill.changed { border-color: var(--short); background: #fbeff1; }
+.donor-pill.changed b { color: var(--short); }

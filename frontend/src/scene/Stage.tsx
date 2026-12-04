@@ -65,6 +65,7 @@ export function Stage({
   facilityCard,
   legend,
   presets = ["network", "focus", "donor", "dc"],
+  runId,
   children,
 }: {
   model: SceneModel | null;
@@ -79,11 +80,12 @@ export function Stage({
   facilityCard?: ReactNode;
   legend?: ReactNode;
   presets?: CameraPreset[];
+  runId?: string;
   children?: ReactNode;
 }) {
   const names: Record<CameraPreset, string> = { network: "Whole network", focus: "Prairie Ridge", donor: "Donor lane", dc: "Regional DC" };
   return (
-    <div className="scene-wrap" data-testid="scene">
+    <div className="scene-wrap" data-testid="scene" data-run={runId ?? ""}>
       {model ? (
         webglAvailable ? (
           <Suspense fallback={<div className="empty">Loading 3D view</div>}>

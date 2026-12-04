@@ -31,6 +31,7 @@ test("interview scenario: delay, compare, add donor repair", async ({ page }) =>
   const firstRun = await page.getByTestId("run-line").textContent();
   await page.getByTestId("add-donor-repair").click();
   await expect(page.getByTestId("donor-change")).toContainText("fell from 3 to 2");
+  await expect(page.getByTestId("donor-pill")).toContainText("3 2 kits");
   await expect(page.getByTestId("run-line")).not.toHaveText(firstRun ?? "");
   await expect(page.getByTestId("qty-transfer")).toHaveText("2");
   await expect(page.getByTestId("earlier-transfer")).toHaveText("2");

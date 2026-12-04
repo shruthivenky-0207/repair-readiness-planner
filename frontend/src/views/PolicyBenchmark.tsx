@@ -106,7 +106,7 @@ export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; 
         </div>
         {replay.loading && <div className="loading-bar" />}
         <Stage model={model} t={tl.t} selected={selected} onSelect={setSelected} reducedMotion={reducedMotion} preset={preset}
-          setPreset={setPreset} presetNonce={nonce} bumpNonce={() => setNonce((n) => n + 1)} presets={["network", "focus", "donor"]}
+          setPreset={setPreset} presetNonce={nonce} bumpNonce={() => setNonce((n) => n + 1)} presets={["network", "focus", "donor"]} runId={rp ? `${b.benchmark_id}:${rp.seed}:${policy}` : undefined}
           legend={<div className="legend"><span><i style={{ background: STATE_COLORS.kit }} />Mounting kits</span><span><i style={{ background: STATE_COLORS.short }} />Waiting jobs, expedite</span><span><i style={{ background: STATE_COLORS.go }} />Transfer</span><span><i style={{ background: STATE_COLORS.delay }} />Delayed</span></div>}>
           <div className="empty">Loading replay</div>
         </Stage>

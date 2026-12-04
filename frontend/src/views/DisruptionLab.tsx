@@ -116,7 +116,7 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
         <h3>{net.locations.find((l) => l.id === selected)?.name}</h3>
         <button className="btn" style={{ padding: "0 6px" }} onClick={() => setSelected(null)} aria-label="Close facility detail">x</button>
       </header>
-      <p className="muted small">Day {tl.day} of the {optionId} replay</p>
+      <p className="muted small">Day {tl.day} of the {optionId} replay, {res.data?.run.run_id}</p>
       <table>
         <thead><tr><td>Part</td><td>Free</td><td>Reserved</td><td>Inbound</td></tr></thead>
         <tbody>
@@ -172,11 +172,18 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
             data-testid="add-donor-repair">
             {inputs.donor_extra_job ? "Remove donor repair" : "Add donor repair"}<kbd>D</kbd>
           </button>
+          {result && (
+            <span className={`donor-pill${result.donor_capacity_change ? " changed" : ""}`} data-testid="donor-pill" aria-live="polite">
+              Cedar Hollow can transfer{" "}
+              {result.donor_capacity_change && <s>{result.donor_capacity_change.before_qty}</s>}{" "}
+              <b>{result.donor_capacity.feasible_qty}</b> kits
+            </span>
+          )}
         </div>
         {res.loading && <div className="loading-bar" aria-label="Loading" />}
         <Stage model={model} t={tl.t} selected={selected} onSelect={setSelected} reducedMotion={reducedMotion}
           preset={preset} setPreset={setPreset} presetNonce={nonce} bumpNonce={() => setNonce((n) => n + 1)}
-          facilityCard={facilityCard} legend={legend}>
+          facilityCard={facilityCard} legend={legend} runId={res.data?.run.run_id}>
           <div className="empty">
             <div>
               <h2>Six actuators on the shelf, one mounting kit</h2>

@@ -38,7 +38,7 @@ export default function App() {
   }, [view]);
 
   return (
-    <div className="app">
+    <div className={`app${reducedMotion ? " reduce-motion" : ""}`}>
       <header className="topbar">
         <div className="brand">
           <h1>Repair Readiness Planner</h1>
