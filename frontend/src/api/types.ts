@@ -317,3 +317,66 @@ export interface ReplenResult {
   metrics: { jobs: number; job_days_waiting: number; parts_ready_rate: number; unresolved_backlog: number; freight: number; avg_on_hand_units: number; avg_on_hand_value: number; orders: number };
   rules: Record<string, string>;
 }
+
+export interface Stat { mean: number; sd: number; ci95: number; median: number; p90: number }
+export type MetricName = "total_cost" | "job_days" | "parts_ready_rate" | "freight" | "avg_inventory_value" | "donor_shortage_job_days" | "unresolved_backlog";
+export type PolicyName = "fixed_minmax" | "adaptive_rule" | "q_learning";
+
+export interface BenchmarkSummary {
+  benchmark_id: string;
+  q_table_hash: string;
+  created_at: string;
+  config: {
+    eval: { held_out_seed_start: number; scenarios: number };
+    train: { train_seed_start: number; train_scenarios: number; episodes: number; alpha: number; gamma: number; epsilon_start: number; epsilon_end: number; rng_seed: number };
+    reward_weights: { job_day: number; freight: number; holding_per_kit_day: number; donor_job_day: number };
+    horizon_days: number;
+    held_out_seeds: [number, number];
+    training_seeds: [number, number];
+  };
+  policies: Record<PolicyName, string>;
+  scenario_count: number;
+  summary: Record<PolicyName, Record<MetricName, Stat>>;
+  paired_differences: Record<string, Record<MetricName, Stat> & { a_better_cost_share: number }>;
+  by_condition: Record<string, { scenarios: number } & Record<PolicyName, Record<string, number>>>;
+  ranking_by_mean_cost: PolicyName[];
+  featured_seeds: { q_worst_vs_rule: number; q_best_vs_rule: number };
+  replay_seeds: number[];
+  held_out_seed_list: number[];
+  notes: string[];
+  eval_seconds: number;
+  q_policy: { algorithm: string; reward: string; state: Record<string, string>; actions: string[]; states_visited: number; train_seconds: number; learning_curve: { episode: number; epsilon: number; mean_reward: number }[] };
+}
+
+export interface BenchDecision {
+  day: number;
+  obs: { day: number; unreserved: number; inbound: number; backorder: number; position: number; overdue_jobs: number; days_to_next_receipt: number | null; regime: string; donor_feasible: number; quoted_lead: number; need_before_receipt: number };
+  menu: { action: string; feasible: boolean; detail: string; freight: number }[];
+  chosen: string;
+  detail: string;
+  reason: string;
+  day_cost: number;
+  state?: number[];
+  q_values?: Record<string, number>;
+}
+
+export interface BenchRow {
+  seed: number;
+  policy: PolicyName;
+  conditions: string[];
+  job_days: number;
+  parts_ready_rate: number;
+  freight: number;
+  avg_inventory_value: number;
+  donor_shortage_job_days: number;
+  unresolved_backlog: number;
+  total_cost: number;
+  frames?: Frame[];
+  decisions?: BenchDecision[];
+}
+
+export interface ReplayResponse {
+  seed: number;
+  spec: { seed: number; spike: [number, number, number] | null; route_delay: [number, number, number] | null; donor_change: [number, number] | null; conditions: string[]; focus_rate: number };
+  policies: Record<PolicyName, BenchRow>;
+}
