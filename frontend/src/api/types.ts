@@ -217,3 +217,103 @@ export interface InterviewRequest {
   job_day_cost?: number | null;
   demand_extra_jobs?: number;
 }
+
+export interface PlanEvaluation {
+  samples: number;
+  weighted_coverage: number;
+  weighted_coverage_p10: number;
+  jobs_covered_mean: number;
+  jobs_demanded_mean: number;
+  by_repair_type: Record<string, number | null>;
+}
+
+export interface OpeningPlan {
+  status: string;
+  coverage_status?: string;
+  spend_status?: string;
+  fit_objective_weighted_jobs?: number;
+  coverage_bound?: number;
+  solve_seconds?: number;
+  units: Record<string, number>;
+  spend: number;
+  budget: number;
+  budget_used: number;
+  storage_used: number;
+  storage_capacity: number;
+  supply_binding_parts: string[];
+  max_complete_kits: Record<string, number>;
+  missing_components: { repair_type: string; slot: string; parts: string[]; stranded_parts: string[] }[];
+  unpaired_stock_value: number;
+  evaluation: PlanEvaluation;
+}
+
+export interface PoolingRow {
+  part: string;
+  name: string;
+  criticality: string;
+  unit_cost: number;
+  uses_per_week: number;
+  local_min: number;
+  local_max: number;
+  local_cost_per_week: number;
+  pooled_cost_per_week: number;
+  network_safety_stock_local_units: number;
+  network_safety_stock_pooled_units: number;
+  pooling_safety_stock_saving: number;
+  decision: string;
+  reason: string;
+}
+
+export interface OpeningResult {
+  center: string;
+  inputs: { budget: number; vehicle_mix: Record<string, number>; horizon_days: number; fit_samples: number; eval_samples: number; seed: number; eval_seed: number; storage_capacity: number };
+  demand: { jobs_per_horizon: Record<string, number>; part_units_per_horizon: Record<string, number> };
+  plans: { cpsat: OpeningPlan; baseline: OpeningPlan };
+  assumptions: string[];
+  objective: string;
+  pooling: { center: string; assumptions: Record<string, number | string>; parts: PoolingRow[] };
+}
+
+export interface DemandResponse {
+  center: string;
+  jobs_per_28d: Record<string, number>;
+  batching: {
+    center: string;
+    part: string;
+    order_rule: string;
+    weeks: { week: number; requests: number; consumed: number; unmet: number; ordered: number }[];
+    summary: { true_demand_per_week: number; consumption_per_week: number; orders_per_week: number; orders_cv: number; demand_cv: number; unmet_total: number; note: string };
+  };
+}
+
+export interface ReplenPlan {
+  day: number;
+  params: { min: number; max: number; mu: number; sigma: number; lead_days: number; z: number; cycle_days: number; pack: number };
+  position: { unreserved_on_hand: number; reserved: number; inbound: number; inbound_shipments: { id: string; qty: number; eta_day: number }[]; backorder: number; position: number };
+  raw_qty: number;
+  qty: number;
+  dc_available: number;
+  source: string | null;
+  route: string | null;
+  eta_day: number | null;
+  freight: number;
+  jobs_at_risk: { job_id: string; requested_day: number; short_by: number }[];
+  reason: string;
+}
+
+export interface ReplenResult {
+  location: string;
+  part: string;
+  part_name: string;
+  policy: string;
+  inputs: { demand_multiplier: number; lead_time_days: number; quoted_lead_days: number; horizon_days: number; seed: number };
+  planned: ReplenPlan["params"];
+  today: ReplenPlan;
+  latest: ReplenPlan;
+  series: { day: number; unreserved: number; reserved: number; inbound: number; position_before_order: number; min: number; max: number; order_qty: number; receipt_qty: number; waiting_jobs: number; jobs_at_risk: number; demand_units: number }[];
+  orders: ReplenPlan[];
+  decisions: ReplenPlan[];
+  shipments: { id: string; source: string; destination: string; dispatch: number; eta: number; qty: number; part: string; delayed: boolean; mode: string; route: string }[];
+  metrics: { jobs: number; job_days_waiting: number; parts_ready_rate: number; unresolved_backlog: number; freight: number; avg_on_hand_units: number; avg_on_hand_value: number; orders: number };
+  rules: Record<string, string>;
+}
