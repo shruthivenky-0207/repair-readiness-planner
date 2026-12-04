@@ -28,3 +28,4 @@ backend/var/
 .DS_Store
 .vscode/
 .idea/
+CHECKPOINT.local.md
