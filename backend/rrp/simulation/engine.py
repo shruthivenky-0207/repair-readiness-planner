@@ -6,7 +6,8 @@ Order of steps inside each simulated day (documented in the README):
    Route disruptions that start today push the ETA of in-transit shipments.
 2. Repair completions: parts-ready jobs whose service time has elapsed consume
    their reserved units (repair completion is tracked separately from readiness).
-3. Job requests: repair jobs requested today join the open backlog.
+3. Job requests: newly booked jobs become visible as scheduled; jobs whose
+   requested day has come join the open backlog.
 4. Reservations: open jobs, oldest request first, try to reserve their entire
    kit in one operation. A job either gets every part or none.
 5. Backlog measurement: each open job past its requested day that still lacks
@@ -162,7 +163,12 @@ def run(
                 js.status = "completed"
                 js.completed_day = day
                 state.events.append(Event(day, "complete", js.job.location, f"{js.job.id} repair completed", ref=js.job.id))
-        # 3. requests
+        # 3. bookings become visible as scheduled jobs, then due jobs open
+        if state.future_jobs:
+            booked = [j for b, j in state.future_jobs if b <= day]
+            state.future_jobs = [(b, j) for b, j in state.future_jobs if b > day]
+            for job in booked:
+                state.jobs[job.id] = JobState(job=job)
         for js in state.jobs.values():
             if js.status == "scheduled" and js.job.requested_day <= day:
                 js.status = "open"

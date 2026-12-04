@@ -81,6 +81,8 @@ class SimState:
         self.reservation_log: list[tuple[int, str, dict[str, int]]] = []
         self._ship_seq = 0
         self.route_disruptions: list[RouteDisruption] = []
+        # jobs not yet booked: (booking day, job). Policies cannot see them before booking.
+        self.future_jobs: list[tuple[int, RepairJob]] = []
 
     # ---- route state ------------------------------------------------------
     def route_extra_delay(self, route_id: str, day: int) -> int:

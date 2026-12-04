@@ -1,7 +1,7 @@
 {
   "_note": "Synthetic network. All locations, parts, costs, and lead times are fictional and do not describe any real company.",
   "locations": [
-    {"id": "SC-PRR", "name": "Prairie Ridge Service Center", "kind": "service_center", "x": 0, "z": 0, "storage_capacity": 220, "description": "New North Texas center opening this quarter"},
+    {"id": "SC-PRR", "name": "Prairie Ridge Service Center", "kind": "service_center", "x": 0, "z": 0, "storage_capacity": 90, "description": "New North Texas center opening this quarter"},
     {"id": "SC-CDH", "name": "Cedar Hollow Service Center", "kind": "service_center", "x": -7, "z": 3, "storage_capacity": 260, "description": "Established nearby center, usual transfer donor"},
     {"id": "SC-BRZ", "name": "Brazos Bend Service Center", "kind": "service_center", "x": 6, "z": 6, "storage_capacity": 240, "description": "Comparable center used for repair rate estimates"},
     {"id": "DC-TRN", "name": "Trinity Regional DC", "kind": "regional_dc", "x": 3, "z": -9, "storage_capacity": 5000, "description": "Regional distribution center serving all three centers"},

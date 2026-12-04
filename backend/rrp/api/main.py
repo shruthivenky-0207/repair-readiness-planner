@@ -7,7 +7,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
-from rrp.api.schemas import ExplainRequest, InterviewRunRequest, RunEnvelope
+from rrp.api.schemas import (ExplainRequest, InterviewRunRequest, OpeningStockRequest, ReplenishmentRequest,
+                             RunEnvelope)
+from rrp.planning.demand import batching_view, estimate_repair_demand
+from rrp.planning.opening_stock import opening_stock
+from rrp.planning.pooling import pooling_analysis
+from rrp.simulation.replenishment import replenishment_run
 from rrp.explain import INTERVIEW_INTENTS, classify, explain_interview
 from rrp.data.fixtures import load_interview_config, load_network
 from rrp.data.store import ENGINE_VERSION, Store
@@ -62,6 +67,38 @@ def run_interview(req: InterviewRunRequest) -> RunEnvelope:
                               "earlier": o["jobs_ready_earlier_count"]} for o in result["options"]},
     }
     meta = get_store().save_run("interview", "interview_scenario", params, summary, result)
+    return RunEnvelope(run=meta, result=result)
+
+
+@app.get("/api/demand")
+def demand() -> dict:
+    est = estimate_repair_demand()
+    return {"center": est.center, "rate_table": est.rate_table,
+            "jobs_per_28d": {rt: round(est.jobs_per_day(rt) * 28, 2) for rt in sorted({k[0] for k in est.daily_rate})},
+            "batching": batching_view()}
+
+
+@app.post("/api/opening-stock", response_model=RunEnvelope)
+def run_opening_stock(req: OpeningStockRequest) -> RunEnvelope:
+    params = req.model_dump()
+    result = opening_stock(**params)
+    result["pooling"] = pooling_analysis(req.vehicle_mix)
+    summary = {k: {"spend": v.get("spend"), "coverage": v.get("evaluation", {}).get("weighted_coverage")}
+               for k, v in result["plans"].items()}
+    meta = get_store().save_run("opening_stock", "demand", params, summary, result)
+    return RunEnvelope(run=meta, result=result)
+
+
+@app.post("/api/replenishment", response_model=RunEnvelope)
+def run_replenishment(req: ReplenishmentRequest) -> RunEnvelope:
+    net = load_network()
+    if req.part not in {p.id for p in net.parts}:
+        raise HTTPException(422, f"Unknown part {req.part}")
+    if req.location not in {loc.id for loc in net.locations if loc.kind.value == "service_center"}:
+        raise HTTPException(422, f"{req.location} is not a service center")
+    params = req.model_dump()
+    result = replenishment_run(**params)
+    meta = get_store().save_run("replenishment", None, params, {"metrics": result["metrics"]}, result)
     return RunEnvelope(run=meta, result=result)
 
 

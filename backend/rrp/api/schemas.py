@@ -28,7 +28,7 @@ class RunEnvelope(BaseModel):
 
 
 class OpeningStockRequest(BaseModel):
-    budget: float = Field(default=14000, ge=500, le=100000)
+    budget: float = Field(default=11000, ge=500, le=100000)
     vehicle_mix: dict[str, float] = Field(
         default_factory=lambda: {"V-SED": 1.0, "V-XOV": 1.0, "V-TRK": 1.0},
         description="Multiplier on the synthetic vehicle population by group",
@@ -46,7 +46,7 @@ class ReplenishmentRequest(BaseModel):
     lead_time_days: int | None = Field(default=None, ge=0, le=30)
     policy: str = Field(default="adaptive", pattern="^(fixed|adaptive)$")
     horizon_days: int = Field(default=28, ge=7, le=90)
-    seed: int = 11
+    seed: int = 3
 
 
 class ExplainRequest(BaseModel):
