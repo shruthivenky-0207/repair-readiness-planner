@@ -21,7 +21,7 @@ test("facility click opens detail tied to the run", async ({ page }) => {
   await page.goto("/?view=lab&webgl=off");
   await page.getByTestId("load-interview").click();
   await expect(page.getByTestId("qty-transfer")).toHaveText("3");
-  await page.getByText("Cedar Hollow").first().click();
+  await page.getByTestId("webgl-fallback").getByText("Cedar Hollow", { exact: true }).click();
   await expect(page.getByTestId("facility-card")).toContainText("KIT-DR");
   await expect(page.getByTestId("facility-card")).toContainText("run-");
 });
