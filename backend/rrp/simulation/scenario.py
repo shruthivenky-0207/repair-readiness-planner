@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from rrp.data.fixtures import InterviewScenarioConfig, load_interview_config, load_network
 from rrp.domain.models import Network
-from rrp.planning.feasibility import current_shortfall, feasible_actions, transfer_capacity
+from rrp.planning.feasibility import feasible_actions, shortfall_until, transfer_capacity
 from rrp.simulation.engine import Dispatch, job_metrics, location_inventory_value, run
 from rrp.simulation.state import JobState, SimState, Shipment
 
@@ -71,7 +71,10 @@ class ScriptedOption:
             return []
         opts = feasible_actions(state, self.location, self.part, day)
         opt = next(o for o in opts if o.route_id == self.route_id)
-        shortfall = current_shortfall(state, self.location, self.part, day)
+        # cover every job that would otherwise wait for the next scheduled receipt
+        receipts = [sh.eta_day for sh in state.inbound(self.location, self.part)]
+        until = min(receipts) if receipts else day + 30
+        shortfall = shortfall_until(state, self.location, self.part, until)
         qty = min(shortfall, opt.max_qty) if opt.available else 0
         self.planned = {"kind": opt.kind, "shortfall": shortfall, "max_qty": opt.max_qty, "qty": qty,
                         "eta_day": opt.eta(day), "freight": opt.freight(qty), "source": opt.source,
@@ -105,7 +108,7 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
         focus = job_metrics(state, cfg.focus_location, horizon)
         donor = job_metrics(state, cfg.donor_location, horizon)
         action = pol.planned or {"kind": "wait", "qty": 0, "freight": 0.0, "eta_day": None, "source": None,
-                                 "route": None, "shortfall": current_shortfall(snap, cfg.focus_location, cfg.focus_part, 0),
+                                 "route": None, "shortfall": shortfall_until(snap, cfg.focus_location, cfg.focus_part, delayed.eta_day),
                                  "max_qty": 0, "lead_days": 0, "reason": "No new shipment"}
         freight = round(state.freight_spent, 2)
         score = freight + job_day_cost * (focus["job_days_waiting"] + donor["job_days_waiting"])

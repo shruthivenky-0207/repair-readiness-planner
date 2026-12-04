@@ -90,6 +90,31 @@ def current_shortfall(state: SimState, loc: str, part: str, day: int) -> int:
     return max(0, need - state.on_hand[(loc, part)])
 
 
+def shortfall_until(state: SimState, loc: str, part: str, until_day: int) -> int:
+    """Units of `part` that would complete kits for jobs requested before `until_day`.
+
+    Used to size a recovery shipment. Jobs are taken oldest first, and a job counts only
+    if its other kit parts are available in unreserved stock: sending a mounting kit to a
+    job that also lacks an actuator unblocks nothing.
+    """
+    pool = {p.id: state.on_hand[(loc, p.id)] for p in state.network.parts}
+    jobs = sorted((js for js in state.jobs.values()
+                   if js.job.location == loc and js.status in ("open", "scheduled") and js.job.requested_day < until_day),
+                  key=lambda j: (j.job.requested_day, j.job.id))
+    need = 0
+    for js in jobs:
+        needs = state.job_part_needs(js.job)
+        if part not in needs:
+            continue
+        companions = {p: q for p, q in needs.items() if p != part}
+        if any(pool[p] < q for p, q in companions.items()):
+            continue
+        for p, q in companions.items():
+            pool[p] -= q
+        need += needs[part]
+    return max(0, need - state.on_hand[(loc, part)])
+
+
 @dataclass
 class ActionOption:
     kind: str  # wait | replenish | transfer | expedite
