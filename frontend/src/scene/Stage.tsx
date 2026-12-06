@@ -55,7 +55,12 @@ export function useTimeline(maxDay: number, reducedMotion: boolean) {
     setTRaw((prev) => Math.max(0, Math.min(maxDay, (n > 0 ? Math.floor(prev + 1e-6) : Math.ceil(prev - 1e-6)) + n)));
   }, [maxDay]);
 
-  return { t, day: Math.floor(t + 1e-6), setT, playing, setPlaying, toggle, jump, step, maxDay };
+  /** Dragging the scrubber takes over the playhead, so playback stops. */
+  const scrub = useCallback((v: number) => { setPlaying(false); setT(v); }, [setT]);
+  /** Stop and return to day 0, used on reset and when a new run replaces the old one. */
+  const reset = useCallback(() => { setPlaying(false); setTRaw(0); }, []);
+
+  return { t, day: Math.floor(t + 1e-6), setT, scrub, reset, playing, setPlaying, toggle, jump, step, maxDay };
 }
 
 export type TimelineState = ReturnType<typeof useTimeline>;

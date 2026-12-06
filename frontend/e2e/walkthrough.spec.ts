@@ -105,11 +105,16 @@ test("explain why the recommendation changed after the donor edit", async ({ pag
   await expect(page.getByTestId("explain-answer")).toContainText("from $16.25 to $10.83");
 });
 
-test("2D fallback supports side-by-side replay", async ({ page }) => {
+test("2D fallback supports compare with a side switch and both bay rows", async ({ page }) => {
   await page.goto("/?view=lab&webgl=off");
   await expect(page.getByTestId("qty-transfer")).toHaveText("3");
   await page.locator("body").press("c");
-  await expect(page.getByTestId("webgl-fallback")).toHaveCount(2);
+  // one map, a side switch, and both options' bays on the board
+  await expect(page.getByTestId("webgl-fallback")).toHaveCount(1);
+  await expect(page.getByTestId("bay-row-transfer")).toBeVisible();
+  await expect(page.getByTestId("bay-row-expedite")).toBeVisible();
+  await page.getByTestId("pane-b").click();
+  await expect(page.getByTestId("scene-caption")).toContainText("Expedite");
   await page.locator("body").press("j");
   await expect(page.getByTestId("difference-panel")).toBeVisible();
 });

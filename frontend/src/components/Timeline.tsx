@@ -42,10 +42,13 @@ export function Timeline({ tl, horizon, label = "Day", lanes = [], differences, 
           <div className="tl-lane" key={lane.label}>
             <span className="tl-lane-name">{lane.label}</span>
             <div className="tl-lane-body">
-              {dedupe(lane.markers).map((m) => (
-                <button key={`${m.kind}-${m.day}`} className={`tl-mark m-${m.kind}`} style={{ left: left(m.day) }}
-                  title={`Day ${m.day}: ${m.items.map((x) => x.text).join("; ")}`} aria-label={`${GLYPH[m.kind]} on day ${m.day}`}
-                  onClick={() => tl.jump(m.day)} />
+              {byDay(lane.markers).map((g) => (
+                <button key={g.day} className={`tl-mark m-${g.kind}${g.kinds.length > 1 ? " multi" : ""}`} style={{ left: left(g.day) }}
+                  title={`Day ${g.day}: ${g.items.map((x) => x.text).join("; ")}`}
+                  aria-label={`Day ${g.day}: ${g.kinds.map((k) => GLYPH[k]).join(", ")}`} data-testid="tl-marker" data-day={g.day}
+                  onClick={() => tl.jump(g.day)}>
+                  {g.kinds.length > 1 && <span className="tl-count">{g.kinds.length}</span>}
+                </button>
               ))}
             </div>
           </div>
@@ -65,7 +68,7 @@ export function Timeline({ tl, horizon, label = "Day", lanes = [], differences, 
           <span className="tl-lane-name" />
           <div className="tl-lane-body tl-scrub">
             <input type="range" min={0} max={horizon} step={0.05} value={tl.t} aria-label="Scrub timeline"
-              data-testid="scrubber" onChange={(e) => tl.setT(Number(e.target.value))} />
+              data-testid="scrubber" onChange={(e) => tl.scrub(Number(e.target.value))} />
             <div className="tl-ticks" aria-hidden>
               {Array.from({ length: horizon + 1 }, (_, d) => d).filter((d) => horizon <= 12 || d % 5 === 0).map((d) => (
                 <span key={d} style={{ left: left(d) }}>{d}</span>
@@ -78,15 +81,15 @@ export function Timeline({ tl, horizon, label = "Day", lanes = [], differences, 
   );
 }
 
-function dedupe(ms: Marker[]): (Marker & { items: Marker[] })[] {
-  const by = new Map<string, Marker & { items: Marker[] }>();
-  for (const m of ms) {
-    const k = `${m.kind}-${m.day}`;
-    const prev = by.get(k);
-    if (prev) prev.items.push(m);
-    else by.set(k, { ...m, items: [m] });
-  }
-  return [...by.values()];
+// one button per day: markers on the same day used to stack and hide each other
+const PRIORITY: Marker["kind"][] = ["delay", "receipt", "dispatch", "ready"];
+export function byDay(ms: Marker[]): { day: number; kind: Marker["kind"]; kinds: Marker["kind"][]; items: Marker[] }[] {
+  const by = new Map<number, Marker[]>();
+  for (const m of ms) by.set(m.day, [...(by.get(m.day) ?? []), m]);
+  return [...by.entries()].sort((a, b) => a[0] - b[0]).map(([day, items]) => {
+    const kinds = PRIORITY.filter((k) => items.some((m) => m.kind === k));
+    return { day, kind: kinds[0], kinds, items };
+  });
 }
 
 export const MARKER_LEGEND = (

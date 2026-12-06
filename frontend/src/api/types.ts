@@ -262,7 +262,11 @@ export interface InterviewResult {
       extra_job_days_avoided: number;
       extra_jobs_ready_earlier: number;
       break_even_job_day_cost: number | null;
+      /** Unrounded break-even, so the UI can set the cost to the exact tie point. */
+      break_even_exact: number | null;
     } | null;
+    /** Option ids whose scores tie for the lowest; empty when one option is strictly cheapest. */
+    tied: string[];
   };
 }
 

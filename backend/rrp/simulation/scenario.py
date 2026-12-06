@@ -183,8 +183,12 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
             "extra_job_days_avoided": extra_avoided,
             "extra_jobs_ready_earlier": e["jobs_ready_earlier_count"] - t["jobs_ready_earlier_count"],
             "break_even_job_day_cost": round(extra_freight / extra_avoided, 2) if extra_avoided > 0 else None,
+            # unrounded, so a client can set the cost exactly at the tie point
+            "break_even_exact": round(extra_freight / extra_avoided, 6) if extra_avoided > 0 else None,
         }
-    reason = _recommendation_reason(best, results, pairwise, job_day_cost)
+    # scores are rounded to cents, so options within half a cent of the best are a tie
+    tied = [r["id"] for r in order if abs(r["score"] - best["score"]) < 0.005]
+    reason = _recommendation_reason(best, results, pairwise, job_day_cost, tied)
 
     change = None
     if inputs.donor_extra_job:
@@ -231,12 +235,16 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
         "donor_capacity_change": change,
         "options": [results[o.id] for o in cfg.options],
         "ranking": {"rule": RANKING_RULE, "order": [r["id"] for r in order], "recommended": best["id"],
-                    "reason": reason, "pairwise": pairwise},
+                    "reason": reason, "pairwise": pairwise,
+                    "tied": tied if len(tied) > 1 else []},
     }
 
 
 def _num(x: float) -> str:
-    return f"{x:,.0f}" if float(x).is_integer() else f"{x:,.2f}"
+    x = float(x)
+    if x.is_integer():
+        return f"{x:,.0f}"
+    return f"{x:,.2f}" if abs(x - round(x, 2)) < 1e-9 else f"{x:,.4f}"
 
 
 def _kits(frame: dict, loc: str, part: str) -> int:
@@ -244,13 +252,18 @@ def _kits(frame: dict, loc: str, part: str) -> int:
     return (p["on_hand"] + p["reserved"]) if p else 0
 
 
-def _recommendation_reason(best: dict, results: dict, pairwise: dict | None, cost: float) -> str:
+def _recommendation_reason(best: dict, results: dict, pairwise: dict | None, cost: float, tied: list[str]) -> str:
     m = best["metrics"]
-    text = (f"{best['label']} scores {best['score']:,.0f} (${m['freight']:,.0f} freight + "
-            f"{best['score_breakdown']['job_days']} job-days x ${cost:,.0f}).")
+    if len(tied) > 1:
+        names = " and ".join(results[i]["label"].split(" ")[0] for i in tied)
+        text = (f"{names} tie at a score of {_num(best['score'])}. The ranking rule sends a tie to the lower-freight "
+                f"option, so {best['label']} is listed first (${_num(m['freight'])} freight).")
+    else:
+        text = (f"{best['label']} scores {_num(best['score'])} (${_num(m['freight'])} freight + "
+                f"{best['score_breakdown']['job_days']} job-days x ${_num(cost)}).")
     if pairwise and pairwise["break_even_job_day_cost"] is not None:
         be = pairwise["break_even_job_day_cost"]
-        text += (f" Expediting costs ${pairwise['extra_freight_expedite_vs_transfer']:,.0f} more than transferring "
+        text += (f" Expediting costs ${_num(pairwise['extra_freight_expedite_vs_transfer'])} more than transferring "
                  f"and avoids {pairwise['extra_job_days_avoided']} more job-days, so it pays off when a job-day "
-                 f"of waiting is worth more than ${be:,.2f}. The current job-day cost is ${cost:,.0f}.")
+                 f"of waiting is worth more than ${be:,.2f}. The current job-day cost is ${_num(cost)}.")
     return text

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ignoreHotkey } from "../lib/keys";
 import { api, useLatest } from "../api/client";
 import type { BenchmarkSummary, CompareResponse, CompareRun, DatasetName, MetricName, Network, PolicyName } from "../api/types";
 import { money, num, pct } from "../lib/format";
@@ -116,8 +117,7 @@ export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; 
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || e.metaKey || e.ctrlKey || e.altKey || !c) return;
+      if (ignoreHotkey(e) || !c) return;
       if (e.key === " ") { e.preventDefault(); tl.toggle(); }
       else if (e.key === "ArrowRight") tl.step(1);
       else if (e.key === "ArrowLeft") tl.step(-1);
