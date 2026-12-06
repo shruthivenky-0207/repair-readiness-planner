@@ -11,7 +11,7 @@ It answers four planning questions for a new service center:
 
 This is an independent portfolio project. It is not affiliated with Tesla and makes no claims about Tesla's systems, data, or policies. Facilities, parts, costs, jobs, and disruptions are synthetic. One benchmark mode borrows the month-to-month shape of demand from a public dataset, described under [External data](#external-data).
 
-![Network and Disruption Lab after adding a donor repair](docs/screenshots/disruption-lab.png)
+![Disruption Lab: Prairie Ridge bays with job J3 selected and its kit traced to each source](docs/screenshots/disruption-lab.png)
 
 A repair is **parts-ready** when every part in its kit is reserved for it. The simulator reserves the whole kit in one operation, so a job holds all of its parts or none, and two jobs never claim the same unit.
 
@@ -29,7 +29,7 @@ No API keys or paid services. After `make setup`, the app runs offline: the save
 ## Run it
 
 ```bash
-git clone https://github.com/shruthivenky-0207/repair-readiness-planner.git
+gh repo clone shruthivenky-0207/repair-readiness-planner   # private repo: gh, or git clone with your GitHub credentials
 cd repair-readiness-planner
 make setup
 make dev
@@ -52,24 +52,48 @@ curl -s http://localhost:5173/api/health
 
 ## 90-second walkthrough
 
-1. Open http://localhost:5173. The Network and Disruption Lab loads the interview scenario. The top strip says what went wrong: the Trinity DC to Prairie Ridge shipment SH-1001 (5 mounting kits) moved from day 2 to day 7, **5 of 6 jobs** are missing parts, and the planner can wait, transfer 3, or expedite 5.
-2. Read the decision table on the right. **Transfer** sends 3 kits from Cedar Hollow for $45, arriving day 1. **Expedite** sends 5 kits from Trinity DC for $240, arriving day 1. Each column shows its score as arithmetic: wait `0 + 15 x 30 = 450`, transfer `45 + 15 x 12 = 225`, expedite `240 + 15 x 0 = 240`. Transfer wins at $15 per waiting job-day. Expediting pays off only above **$16.25**.
-3. Press **Play** (Space) to watch the transfer lane carry 3 kits and the readiness count rise on day 1.
-4. Click **Add donor repair** (D). Cedar Hollow gains a repair on day 4, so it can give up 6 unreserved, minus 3 committed, minus 1 reserve, equals **2** kits. Transfer now scores `45 + 15 x 18 = 315`, the break-even falls to **$10.83**, and the recommendation switches to **Expedite**. The Explain panel says why, using the run id shown in the header.
-5. Click **Side by side** (C), then **Jump to first decision difference** (J). Transfer and expedite replay on one shared timeline with a synced camera.
-6. Open **Policy Benchmark**. Two operating policies replay the same held-out scenario. Press J for the first decision difference, then **Decision before waiting splits**. The panel shows what each policy could see, its feasible options, its choice, and the next 7 days.
-7. **Opening Stock** compares the ABC rule with CP-SAT on the same budget. The mounting kit is selected, so the dock shows where each plan puts it and which jobs it covers.
+1. Open http://localhost:5173. **Network and Disruption Lab** opens on the interview scenario in the **Network** view: Trinity DC, Cedar Hollow, and Prairie Ridge, with the late Trinity DC road drawn in amber. The top strip says shipment SH-1001 (5 mounting kits) moved from day 2 to day 7, **5 of 6 jobs** are missing parts, and the planner can wait, transfer 3, or expedite 5.
+2. Click bay **J3** in the bay board under the scene. The camera moves to the **Service center** view: six bays, one parts-ready (green, kit on the pedestal) and five waiting (crimson, missing kit drawn as an outline). The **J3** trace in the panel lists each kit source: SH-1001 due day 2, now day 7; 3 kits from Cedar Hollow arriving day 1; 5 kits from Trinity DC arriving day 1. Click **Show kit sources on the map** to see both roads highlighted.
+3. Click **Follow shipment** (F). The camera rides the Cedar Hollow truck from dispatch and pauses on day 1, when J2, J3, and J4 turn parts-ready. Bays change only on the day the simulator records the full kit reservation.
+4. Read the decision table on the right. Each score is arithmetic: wait `0 + 15 x 30 = 450`, transfer `45 + 15 x 12 = 225`, expedite `240 + 15 x 0 = 240`. Click **Break-even $16.25** under **Cost of one waiting job-day**: the panel shows **Tie. Transfer and Expedite both score 240**. Click **$15** to go back.
+5. Click **Compare two** (C), then **Jump to first decision difference** (J). Both sides pause on day 0 on one shared timeline. **A: Transfer** and **B: Expedite** switch the scene; both bay rows stay visible. **Inspect affected jobs** (I) outlines J5 and J6, the two bays expedite readies sooner than transfer.
+6. Click **Add donor repair** (D). The camera moves to Cedar Hollow, one more kit on the rack turns committed, and the label reads `6 on hand − 3 committed − 1 protected = 2 transferable`. Transfer now sends 2 kits and scores `45 + 15 x 18 = 315`, break-even falls to **$10.83**, and the recommendation moves to **Expedite**.
+7. Click **Reset to original fixture** (L). Playback stops on day 0 with the original inputs. Then open **Policy Benchmark** and click **Replay the loss case at its costliest decision**: rolling horizon's worst scenario opens on day 41, where it orders 10 and expedites 8 kits.
+
+## Before and after this revision
+
+| Before | After |
+| --- | --- |
+| ![Earlier Disruption Lab: network scene with stock pillars](docs/screenshots/before-disruption-lab.png) | ![Disruption Lab with repair bays and the kit trace](docs/screenshots/disruption-lab.png) |
+
+The earlier Lab drew stock as pillars on a network map. The redesign draws the repair bays themselves, so the 3-to-2 donor change, the parts-ready count, and the late shipment show up in the scene, not only in the table.
+
+| Donor repair added | Compare, inspect affected jobs | Break-even tie |
+| --- | --- | --- |
+| ![Cedar Hollow rack after the donor repair](docs/screenshots/disruption-donor.png) | ![Compare mode with affected bays outlined](docs/screenshots/disruption-compare.png) | ![Tie at the break-even cost](docs/screenshots/disruption-tie.png) |
+
+The Lab is also checked at [1280 x 720](docs/screenshots/disruption-lab-1280.png) and [390 px wide](docs/screenshots/disruption-lab-narrow.png).
+
+Glitches found by scripted rapid clicks and fixed in this revision, each with a browser test in `frontend/e2e/lab.spec.ts`:
+
+- Timeline markers on the same day stacked on top of each other, so day 0 dispatch and parts-ready markers could not be clicked. Markers are now one button per day.
+- The donor button changed width between Add and Remove and pushed Reset 26 px sideways.
+- Space on a focused button pressed the button and also toggled playback.
+- Dragging the scrubber during playback did not pause it.
+- Leaving the Lab tab and coming back reset the donor repair, option, and compare mode.
+- The donor camera preset cropped Trinity DC and the late route.
+- Below 1180 px wide the Lab collapsed into a 40 px scroll box; below 640 px the page scrolled sideways.
 
 ## What each view shows
 
 | View | Question | Main controls |
 | --- | --- | --- |
-| Network and Disruption Lab | Wait, transfer, or expedite for the late kit shipment | delay, walk-ins, job-day cost, donor repair, reset, single or side by side |
-| Opening Stock | Stock locally or pool at the DC; ABC rule or CP-SAT | budget, DC lead time, minimum critical coverage (live solve), plan and site in 3D, part selection |
-| Replenishment | When and how much to reorder; fixed or adaptive min/max | part, demand multiplier, actual lead time, day scrubber |
-| Policy Benchmark | Which operating policy is better, and where it loses | dataset, seed, left and right policy, jump to differences, experiment tabs |
+| Network and Disruption Lab | Wait, transfer, or expedite for the late kit shipment | delay, walk-ins, donor repair, reset; bay board and kit trace; Network, Service center, Donor views; Follow shipment; Inspect affected jobs; one option or Compare two; cost of one waiting job-day with Break-even |
+| Opening Stock | Stock locally or pool at the DC; ABC rule or CP-SAT | budget, DC lead time, minimum critical coverage (live solve), plan and site in 3D, part selection; spend against the cap and mirrored placement for the selected part, with the previous value after a setting change |
+| Replenishment | When and how much to reorder; fixed or adaptive min/max | part, demand multiplier, actual lead time; click or drag the kits chart to set the day for the readout, scene, and timeline |
+| Policy Benchmark | Which operating policy is better, and where it loses | dataset, seed, left and right policy, jump to differences, experiment tabs; every replay has a shareable link (`?view=benchmark&dataset=&seed=&a=&b=&day=`) |
 
-![Policy Benchmark replay at the decision before waiting splits](docs/screenshots/decision-difference.png)
+![Policy Benchmark: rolling horizon's loss case at day 41](docs/screenshots/decision-difference.png)
 
 ## Architecture
 
@@ -201,6 +225,8 @@ For the mounting kit, the ABC rule puts 7 at Prairie Ridge and 6 at Brazos Bend.
 
 ### Daily operations, 300 held-out scenarios per dataset
 
+Rolling horizon is cheapest on both datasets: $555 on the Interview Scenario and $411 on the External Benchmark (mean modeled cost per 60-day scenario).
+
 Interview Scenario (synthetic). Mean per 60-day scenario; plus or minus is the 95% interval for the mean.
 
 | | Fixed min/max | Adaptive + rule | Rolling horizon | Q-learning |
@@ -262,7 +288,7 @@ The first benchmark (`bench-db8f63390ab6`, Q-table `744fe65345ea`) was rerun bef
 
 ### Loss cases
 
-**Rolling horizon's worst scenario** (Interview seed 50196, select "Replay the loss case"): a +9-day route delay on days 25 to 38, triple demand on days 39 to 50, and 3 added donor jobs. Rolling horizon costs $1,019 against the rule's $733. It waits on day 0 where the rule orders 4, places its first order on day 4, and picks up 4 waiting job-days. The larger loss is day 41. Its forecast comes from bookings already seen, so it lags the spike, and it orders 10 and expedites 8 kits ($360 of expedite freight). Its freight totals $859 against the rule's $597.
+**Rolling horizon's worst scenario** (Interview seed 50196, click "Replay the loss case at its costliest decision", or open `/?view=benchmark&dataset=synthetic&seed=50196&a=adaptive_rule&b=rolling_horizon&day=41`): a +9-day route delay on days 25 to 38, triple demand on days 39 to 50, and 3 added donor jobs. Rolling horizon costs $1,019 against the rule's $733. It waits on day 0 where the rule orders 4, places its first order on day 4, and picks up 4 waiting job-days. The larger loss is day 41. Its forecast comes from bookings already seen, so it lags the spike, and it orders 10 and expedites 8 kits ($360 of expedite freight). Its freight totals $859 against the rule's $597.
 
 **Q-learning's worst scenario against the rule** (seed 50119, the default replay): a +7-day route delay on days 32 to 45. The first decision difference is day 0 (the rule orders 5; Q-learning waits). The decision before waiting splits is day 12: with 0 kits on the shelf, 10 inbound in 2 days, and 1 kit owed, the rule orders 5 and Q-learning waits. Over the next week that costs 1 job-day. The real damage comes in the delay window, where Q-learning finishes at 50 job-days and $1,239 against the rule's 0 and $544. The state buckets days to next receipt as none, 0 to 1, 2 to 4, and 5 or more, so a 5-day wait and a 12-day wait look the same.
 
@@ -302,13 +328,14 @@ Training, tuning, and evaluation are seeded. On the pinned package versions, `tr
 ## Tests
 
 ```bash
-make test        # 65 backend tests: walkthrough numbers, donor capacity change, conservation, delays,
+make test        # 67 backend tests: walkthrough numbers, break-even tie, donor capacity change, conservation, delays,
                  # comparison alignment, CP-SAT constraints, ABC and CP-SAT dispatch, importer validation,
                  # rolling-horizon information boundary, seed separation, frozen policies
 make typecheck   # frontend TypeScript check
 make build       # frontend production build
-make e2e         # 16 Playwright tests: walkthrough, side-by-side replay, opening, replenishment,
-                 # benchmark datasets and loss case, WebGL fallback, reduced motion
+make e2e         # 30 Playwright tests: walkthrough, full Lab path, one test per fixed glitch, compare replay,
+                 # opening placement, replenishment chart scrub, benchmark headline and loss-case link,
+                 # WebGL fallback, reduced motion
 ```
 
 Before the first `make e2e`, install the browser once: `cd frontend && npx playwright install chromium`. The e2e tests start both servers if they are not running.
@@ -342,11 +369,14 @@ Before the first `make e2e`, install the browser once: `cd frontend && npx playw
 | Left, Right | Step one day | Step one day |
 | 1, 2, 3 | Replay wait, transfer, expedite | |
 | D | Add or remove the donor repair | |
-| C | Toggle side by side | |
+| C | Toggle Compare two | |
 | J | Jump to first decision difference | Jump to first decision difference |
 | N | | Next decision difference |
 | L | Reset to the original fixture | |
-| R | Reset camera | |
+| F | Follow the shipment of the option shown | |
+| I | Inspect affected jobs | |
+| Esc | Clear the selected bay | |
+| R | Network view | |
 
 ## License and notices
 

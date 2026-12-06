@@ -21,6 +21,7 @@ cd backend && uv run pytest -q tests/test_interview.py
 ```
 Expected at delay 5, $15 per job-day: wait 30 job-days (score 450); transfer 3 kits, $45, day 1, 3 jobs sooner, 12 job-days (45 + 15 x 12 = 225); expedite 5 kits, $240, day 1, 5 jobs sooner, 0 job-days (240). Recommended: transfer, break-even $16.25.
 With the donor repair: capacity 6 - 3 - 1 = 2; transfer 2 kits, 18 job-days (315); expedite recommended, break-even $10.83.
+At exactly the break-even cost (`ranking.pairwise.break_even_exact`) the ranking reports `tied: ["transfer", "expedite"]` and lists the lower-freight option first; one cent above, expedite wins.
 If a number moves, find the cause in the simulator before editing the fixture or the UI copy.
 
 ## Run IDs

@@ -22,7 +22,7 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
   const [inputs, setInputs] = useState<Inputs>({ part: "KIT-DR", demand_multiplier: 1, lead_time_days: 3 });
   const [shown, setShown] = useState<Pol>("adaptive");
   const [selected, setSelected] = useState<string | null>(null);
-  const [preset, setPreset] = useState<CameraPreset>("network");
+  const [preset, setPreset] = useState<CameraPreset>("focus");
   const [nonce, setNonce] = useState(0);
   const r: ReplenResult | null = res.data?.runs[shown] ?? null;
   const horizon = r ? r.inputs.horizon_days - 1 : 27;
@@ -42,6 +42,8 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
   }, []);
 
   const day = tl.day;
+  const ran = res.data?.inputs;
+  const stale = !!ran && (ran.part !== inputs.part || ran.demand_multiplier !== inputs.demand_multiplier || ran.lead_time_days !== inputs.lead_time_days);
   const decOf = (x: ReplenResult | undefined) => (x ? x.decisions[Math.min(day, x.decisions.length - 1)] : null);
   const dec = decOf(r ?? undefined);
   const both = res.data ? ([["fixed", res.data.runs.fixed], ["adaptive", res.data.runs.adaptive]] as [Pol, ReplenResult][]) : [];
@@ -109,7 +111,10 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
             <input type="range" min={1} max={10} step={1} value={inputs.lead_time_days} data-testid="replen-lead"
               onChange={(e) => setInputs({ ...inputs, lead_time_days: Number(e.target.value) })} />
           </label>
-          <button className="btn primary" onClick={() => runReplen(inputs)} data-testid="replen-run">Rerun both policies</button>
+          <button className="btn primary" onClick={() => runReplen(inputs)} data-testid="replen-run" disabled={res.loading}
+            title={res.loading ? "A run is in progress" : undefined}>
+            {stale ? "Rerun with new inputs" : "Rerun both policies"}
+          </button>
         </div>
       </section>
       <aside className="dock">
@@ -153,9 +158,12 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
             </section>
             <section className="block">
               <header><h3>Kits on hand, both policies</h3></header>
+              <ReplenReadout both={both} day={day} />
               <LineChart
                 x={r.series.map((s) => s.day)}
                 cursor={tl.t}
+                onScrub={(d) => tl.scrub(d)}
+                scrubLabel="Day shown in the chart, the 3D view, and the readout"
                 series={[
                   ...both.map(([k, run]) => ({ label: `${POL_LABEL[k]} min`, color: POL_COLOR[k], values: run.series.map((s) => s.min), step: true, dashed: true, width: 1.2 })),
                   ...both.map(([k, run]) => ({ label: `${POL_LABEL[k]} on hand`, color: POL_COLOR[k], values: run.series.map((s) => s.unreserved + s.reserved), step: true, width: 2.5 })),
@@ -163,7 +171,7 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
                 bars={{ values: r.series.map((s) => s.waiting_jobs), color: "#b23a48", label: `waiting jobs, ${POL_LABEL[shown].toLowerCase()}` }}
                 markers={both.flatMap(([k, run]) => run.series.filter((s) => s.order_qty > 0).map((s) => ({ x: s.day, y: s.position_before_order, color: POL_COLOR[k], label: `${POL_LABEL[k]} orders ${s.order_qty}`, shape: "up" as const })))}
               />
-              <p className="small muted">Solid: kits on hand. Dashed: each policy's min. Triangles: orders placed.</p>
+              <p className="small muted">Solid: kits on hand. Dashed: each policy's min (the order trigger). Triangles: orders placed. Click or drag the chart to pick a day.</p>
             </section>
             <section className="block">
               <header><h3>Results over {r.inputs.horizon_days} days</h3></header>
@@ -188,5 +196,28 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
         )}
       </aside>
     </div>
+  );
+}
+
+/** Same-day numbers for both policies, driven by the chart scrub and the timeline. */
+function ReplenReadout({ both, day }: { both: [Pol, ReplenResult][]; day: number }) {
+  return (
+    <table className="cmp readout" data-testid="replen-readout">
+      <thead><tr><th>Day {day}</th>{both.map(([k]) => <th key={k}><i className="sw" style={{ background: POL_COLOR[k] }} />{POL_LABEL[k]}</th>)}</tr></thead>
+      <tbody>
+        {([
+          ["On hand", (s) => s.unreserved + s.reserved],
+          ["Committed to jobs", (s) => s.reserved],
+          ["Incoming", (s) => s.inbound],
+          ["Order trigger (min)", (s) => s.min],
+          ["Jobs at risk", (s) => s.jobs_at_risk],
+        ] as [string, (s: ReplenResult["series"][number]) => number][]).map(([label, f]) => (
+          <tr key={label}><td>{label}</td>{both.map(([k, run]) => {
+            const row = run.series[Math.min(day, run.series.length - 1)];
+            return <td key={k} data-testid={`readout-${k}-${label.split(" ")[0].toLowerCase()}`}>{f(row)}</td>;
+          })}</tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

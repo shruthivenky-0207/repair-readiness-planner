@@ -164,7 +164,7 @@ function CameraRig({ view, nonce, reducedMotion, byId, prrSize, follow }: {
 
   useEffect(() => {
     // leave room for the toolbar on top and the legend at the bottom
-    goal.current = fitZoom(viewBox(view, byId, prrSize), size, view === "service" ? 1.08 : 1.06);
+    goal.current = fitZoom(viewBox(view, byId, prrSize), size, (view === "service" ? 1.08 : 1.06) * (size.width < 640 ? 1.2 : 1));
     if (reducedMotion && controls && goal.current) {
       controls.target.copy(goal.current.center);
       camera.position.copy(goal.current.center.clone().addScaledVector(VIEW_DIR, 60));

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ignoreHotkey } from "../lib/keys";
 import { api, useLatest } from "../api/client";
 import type { BenchmarkSummary, CompareResponse, CompareRun, DatasetName, MetricName, Network, PolicyName } from "../api/types";
@@ -63,29 +63,72 @@ export function buildBenchScene(net: Network, run: CompareRun, day: number): Sce
   };
 }
 
+/** A replay can be opened straight from a link: ?view=benchmark&dataset=&seed=&a=&b=&day= */
+function linkParams() {
+  const q = new URLSearchParams(window.location.search);
+  const pol = (v: string | null) => (v && v in SHORT ? (v as PolicyName) : null);
+  const ds = q.get("dataset");
+  return {
+    dataset: ds === "external" || ds === "synthetic" ? (ds as DatasetName) : null,
+    seed: q.get("seed") ? Number(q.get("seed")) : null,
+    a: pol(q.get("a")),
+    b: pol(q.get("b")),
+    day: q.get("day") !== null ? Number(q.get("day")) : null,
+  };
+}
+export function replayLink(ds: DatasetName, seed: number, a: PolicyName, b: PolicyName, day: number | null) {
+  const q = new URLSearchParams({ view: "benchmark", dataset: ds, seed: String(seed), a, b });
+  if (day !== null) q.set("day", String(day));
+  return `${window.location.pathname}?${q}`;
+}
+
+/** The difference day whose next-week consequence costs the most, using the benchmark's own cost weights. */
+function costliestDay(c: CompareResponse, w: { job_day: number }): number | null {
+  let best: number | null = null, gap = -1;
+  for (const d of c.difference_days) {
+    const x = c.details[String(d)];
+    if (!x) continue;
+    const cost = (o: { freight_added: number; job_days_added: number }) => o.freight_added + w.job_day * o.job_days_added;
+    const g = Math.abs(cost(x.a.outcome) - cost(x.b.outcome));
+    if (g > gap) { gap = g; best = d; }
+  }
+  return best;
+}
+
 export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; reducedMotion: boolean }) {
+  const link = useMemo(linkParams, []);
   const bench = useLatest<BenchmarkSummary>();
+  const otherBench = useLatest<BenchmarkSummary>();
   const cmp = useLatest<CompareResponse>();
-  const [dataset, setDataset] = useState<DatasetName>("synthetic");
+  const [dataset, setDataset] = useState<DatasetName>(link.dataset ?? "synthetic");
+  const [pendingDay, setPendingDay] = useState<number | "costliest" | null>(link.day);
   const [tab, setTab] = useState<DockTab>("daily");
-  const [seed, setSeed] = useState<number | null>(null);
-  const [pair, setPair] = useState<[PolicyName, PolicyName]>(["adaptive_rule", "q_learning"]);
+  const [seed, setSeed] = useState<number | null>(link.seed);
+  const [pair, setPair] = useState<[PolicyName, PolicyName]>([link.a ?? "adaptive_rule", link.b ?? "q_learning"]);
   const [metric, setMetric] = useState<MetricName>("total_cost");
   const [diffDay, setDiffDay] = useState<number | null>(null);
   const [preset, setPreset] = useState<CameraPreset>("network");
   const [nonce, setNonce] = useState(0);
   const tl = useTimeline(59, reducedMotion);
 
+  const loadedDataset = useRef(dataset);
   useEffect(() => {
-    setSeed(null);
+    // a linked seed survives the first load; a dataset switch starts from that dataset's featured seed
+    if (loadedDataset.current !== dataset) setSeed(null);
+    loadedDataset.current = dataset;
     bench.run(dataset, (s) => api.get<BenchmarkSummary>(`/api/benchmarks/latest?dataset=${dataset}`, s));
+    const other = dataset === "synthetic" ? "external" : "synthetic";
+    otherBench.run(other, (s) => api.get<BenchmarkSummary>(`/api/benchmarks/latest?dataset=${other}`, s));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataset]);
+  // the first load of a linked seed goes through load() once the summary is in
+  const linked = useRef(link.seed !== null);
 
-  const load = useCallback((s: number, p: [PolicyName, PolicyName], ds: DatasetName) => {
+  const load = useCallback((s: number, p: [PolicyName, PolicyName], ds: DatasetName, day: number | "costliest" | null = null) => {
     setSeed(s);
     setPair(p);
     setDiffDay(null);
+    setPendingDay(day);
     tl.jump(0);
     const key = `${ds}:${s}:${p[0]}:${p[1]}`;
     cmp.run(key, (sig) => api.get<CompareResponse>(`/api/benchmarks/compare?dataset=${ds}&seed=${s}&a=${p[0]}&b=${p[1]}`, sig));
@@ -94,11 +137,28 @@ export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; 
   // a summary for a dataset that is no longer selected is never shown
   const b = bench.data && bench.data.dataset === dataset ? bench.data : null;
   useEffect(() => {
-    if (b && seed === null) load(b.result.featured_seeds.q_worst_vs_rule, pair, dataset);
-  }, [b, seed, pair, load, dataset]);
+    if (b && linked.current && seed !== null) { linked.current = false; load(seed, pair, dataset, link.day); }
+    else if (b && seed === null) load(b.result.featured_seeds.q_worst_vs_rule, pair, dataset);
+  }, [b, seed, pair, load, dataset, link.day]);
 
   // ignore a response that belongs to a superseded selection
   const c = cmp.data && cmp.key === `${dataset}:${seed}:${pair[0]}:${pair[1]}` ? cmp.data : null;
+
+  // land on the linked day once its replay is loaded
+  useEffect(() => {
+    if (!c || pendingDay === null || !b) return;
+    const d = pendingDay === "costliest" ? costliestDay(c, b.config.reward_weights) : pendingDay;
+    setPendingDay(null);
+    if (d !== null) { setDiffDay(c.details[String(d)] ? d : null); tl.jump(d); }
+  }, [c, pendingDay, b, tl]);
+
+  // keep the address bar pointing at the replay on screen, so it can be shared
+  useEffect(() => {
+    if (seed === null) return;
+    const url = new URL(window.location.href);
+    url.search = replayLink(dataset, seed, pair[0], pair[1], diffDay).split("?")[1];
+    window.history.replaceState(null, "", url);
+  }, [dataset, seed, pair, diffDay]);
 
   const sides: [CompareSide, CompareSide] | null = useMemo(() => {
     if (!c) return null;
@@ -228,15 +288,28 @@ export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; 
         )}
       </section>
       <aside className="dock">
+        <Headline b={b} other={otherBench.data} />
         <section className="block recommend" data-testid="recommendation">
           <header><h3>Recommendation for {DATASET_LABEL[dataset]}</h3></header>
           <p><b>{SHORT[best]}</b> has the lowest mean modeled cost, {money(R.summary[best].total_cost.mean)} per 60-day scenario.
             {bestPair && <> Against {SHORT[second]} on the same {R.scenario_count} scenarios it is {money(Math.abs(bestPair.total_cost.mean))} {bestPair.total_cost.mean < 0 ? "cheaper" : "dearer"}{" "}
               (95% CI {money(bestPair.total_cost.mean - bestPair.total_cost.ci95)} to {money(bestPair.total_cost.mean + bestPair.total_cost.ci95)}) and cheaper in {pct(bestPair.a_better_cost_share)} of them.</>}
           </p>
-          <p className="small">It still loses some scenarios. The worst is seed {fs.top_policy_worst.seed}, {money(fs.top_policy_worst.cost_gap)} above {SHORT[second]}.</p>
-          <button className="btn" data-testid="loss-case" onClick={() => load(fs.top_policy_worst.seed, [second, best], dataset)}>Replay the loss case</button>
+          <p className="small">It still loses some scenarios. The worst is seed {fs.top_policy_worst.seed}, {money(fs.top_policy_worst.cost_gap)} above {SHORT[fs.top_policy_worst.versus as PolicyName] ?? second}.</p>
+          <div className="row-actions">
+            <button className="btn" data-testid="loss-case" onClick={() => load(fs.top_policy_worst.seed, [fs.top_policy_worst.versus as PolicyName, best], dataset, "costliest")}>
+              Replay the loss case at its costliest decision
+            </button>
+            <a className="small" data-testid="loss-link" href={replayLink(dataset, fs.top_policy_worst.seed, fs.top_policy_worst.versus as PolicyName, best, null)}
+              onClick={(e) => { e.preventDefault(); load(fs.top_policy_worst.seed, [fs.top_policy_worst.versus as PolicyName, best], dataset, "costliest"); }}>
+              Link to this case
+            </a>
+          </div>
+          {c && seed === fs.top_policy_worst.seed && diffDay !== null && detail && (
+            <LossConsequence c={c} day={diffDay} />
+          )}
         </section>
+        {dataset === "synthetic" && b.historical_v1 && R.summary.q_learning && <Leakage b={b} />}
         <div className="seg dock-tabs" role="tablist" aria-label="Experiment">
           {([["daily", "Daily operations"], ["lifecycle", "Opening plus operations"], ["data", "Data and setup"]] as [DockTab, string][]).map(([k, l]) => (
             <button key={k} role="tab" aria-selected={tab === k} aria-pressed={tab === k} onClick={() => setTab(k)} data-testid={`bench-tab-${k}`}>{l}</button>
@@ -416,5 +489,64 @@ export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; 
         )}
       </aside>
     </div>
+  );
+}
+
+/** The headline only claims a policy is cheapest on both datasets when both saved results say so. */
+function Headline({ b, other }: { b: BenchmarkSummary; other: BenchmarkSummary | null }) {
+  const sets = [b, other].filter((x): x is BenchmarkSummary => !!x && x.dataset !== undefined);
+  const byDs = Object.fromEntries(sets.map((x) => [x.dataset, x.result]));
+  const syn = byDs.synthetic, ext = byDs.external;
+  if (!syn || !ext) return null;
+  const top = syn.ranking_by_mean_cost[0];
+  const same = ext.ranking_by_mean_cost[0] === top;
+  return (
+    <section className="block headline" data-testid="bench-headline">
+      {same ? (
+        <h3>{SHORT[top]} is cheapest on both datasets</h3>
+      ) : (
+        <h3>The cheapest policy depends on the dataset</h3>
+      )}
+      <p className="small">
+        Mean modeled cost per 60-day scenario: {SHORT[syn.ranking_by_mean_cost[0]]} {money(syn.summary[syn.ranking_by_mean_cost[0]].total_cost.mean)} on the Interview Scenario
+        ({syn.scenario_count} held-out seeds), {SHORT[ext.ranking_by_mean_cost[0]]} {money(ext.summary[ext.ranking_by_mean_cost[0]].total_cost.mean)} on the External Benchmark ({ext.scenario_count}).
+      </p>
+    </section>
+  );
+}
+
+/** Why Q-learning's number got worse: the first version read a value a planner never sees. */
+function Leakage({ b }: { b: BenchmarkSummary }) {
+  const v1 = b.historical_v1!;
+  const before = v1.mean_total_cost.q_learning;
+  const after = b.result.summary.q_learning.total_cost.mean;
+  const rank = b.result.ranking_by_mean_cost.indexOf("q_learning") + 1;
+  return (
+    <section className="block" data-testid="leakage">
+      <header><h3>Why Q-learning got worse after the fix</h3></header>
+      <p className="small">
+        The first benchmark ({v1.benchmark_id}) scored Q-learning at <b>{money(before, 2)}</b>, the best of three. Its state included the demand regime
+        read straight from the scenario generator, a label a planner never sees on the day. That is leakage: the policy was told whether a spike was coming.
+      </p>
+      <p className="small">
+        Retrained with the regime estimated from bookings seen in the last 7 days, next to position against min, kits needed before the next receipt,
+        overdue jobs, receipt timing, and donor stock, it averages <b>{money(after, 2)}</b> and ranks {rank} of{" "}
+        {b.result.ranking_by_mean_cost.length}. The earlier number is kept for reference, not as a result.
+      </p>
+    </section>
+  );
+}
+
+/** What the losing policy chose on the costliest difference day, and what it cost over the next week. */
+function LossConsequence({ c, day }: { c: CompareResponse; day: number }) {
+  const d = c.details[String(day)];
+  if (!d) return null;
+  const la = SHORT[c.a as PolicyName] ?? c.a, lb = SHORT[c.b as PolicyName] ?? c.b;
+  return (
+    <p className="small note warn" data-testid="loss-consequence">
+      Day {day}: {lb} chose <b>{d.b.detail || d.b.chosen}</b> where {la} chose <b>{d.a.detail || d.a.chosen}</b>. Through day {d.b.outcome.through_day},{" "}
+      {lb} added {money(d.b.outcome.freight_added)} freight and {d.b.outcome.job_days_added} waiting job-days; {la} added {money(d.a.outcome.freight_added)} and{" "}
+      {d.a.outcome.job_days_added}. Full run: {lb} {money(c.runs[c.b].total_cost)}, {la} {money(c.runs[c.a].total_cost)}.
+    </p>
   );
 }

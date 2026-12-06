@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
 export interface Series {
   label: string;
@@ -11,7 +11,7 @@ export interface Series {
 
 /** Small SVG line chart with direct labels at the line ends. Values share one y axis. */
 export function LineChart({
-  x, series, height = 220, yLabel, markers, cursor, bars,
+  x, series, height = 220, yLabel, markers, cursor, bars, onScrub, scrubLabel,
 }: {
   x: number[];
   series: Series[];
@@ -20,7 +20,11 @@ export function LineChart({
   markers?: { x: number; y: number; color: string; label: string; shape?: "up" | "down" | "dot" }[];
   cursor?: number;
   bars?: { values: number[]; color: string; label: string };
+  /** When set, click or drag on the plot sets the day; arrow keys step it. */
+  onScrub?: (x: number) => void;
+  scrubLabel?: string;
 }) {
+  const svgRef = useRef<SVGSVGElement>(null);
   const W = 460, H = height, L = 30, R = 78, T = 12, B = 22;
   const all = series.flatMap((s) => s.values.filter((v): v is number => v !== null)).concat(bars?.values ?? []);
   const yMax = Math.max(1, ...all) * 1.1;
@@ -41,8 +45,26 @@ export function LineChart({
     return d;
   };
   const bw = (W - L - R) / Math.max(1, x.length) * 0.6;
+  const fromPointer = (e: React.PointerEvent) => {
+    const r = svgRef.current!.getBoundingClientRect();
+    const px = ((e.clientX - r.left) / r.width) * W;
+    const v = xMin + ((px - L) / (W - L - R)) * (xMax - xMin);
+    onScrub?.(Math.max(xMin, Math.min(xMax, Math.round(v))));
+  };
+  const scrubProps = onScrub ? {
+    tabIndex: 0, role: "slider", "aria-label": scrubLabel ?? "Scrub chart day", "aria-valuemin": xMin, "aria-valuemax": xMax,
+    "aria-valuenow": Math.round(cursor ?? xMin),
+    onPointerDown: (e: React.PointerEvent) => { (e.currentTarget as Element).setPointerCapture(e.pointerId); fromPointer(e); },
+    onPointerMove: (e: React.PointerEvent) => { if (e.buttons & 1) fromPointer(e); },
+    onKeyDown: (e: React.KeyboardEvent) => {
+      const c = Math.round(cursor ?? xMin);
+      if (e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); onScrub(Math.min(xMax, c + 1)); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); e.stopPropagation(); onScrub(Math.max(xMin, c - 1)); }
+    },
+    style: { display: "block", cursor: "ew-resize", touchAction: "none" } as React.CSSProperties,
+  } : { role: "img", "aria-label": yLabel ?? "chart", style: { display: "block" } };
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={yLabel ?? "chart"} style={{ display: "block" }}>
+    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} width="100%" {...scrubProps} className={onScrub ? "scrub-chart" : undefined}>
       {ticks.map((t) => (
         <g key={t}>
           <line x1={L} x2={W - R} y1={sy(t)} y2={sy(t)} stroke="#e1e6e9" />

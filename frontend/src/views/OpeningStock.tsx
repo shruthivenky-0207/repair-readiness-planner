@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, useLatest } from "../api/client";
 import type { DemandResponse, Network, NetPlan, OpeningComparison, OpeningGrid } from "../api/types";
 import { money, num, pct } from "../lib/format";
@@ -100,6 +100,7 @@ export default function OpeningStock({ net }: { net: Network; reducedMotion: boo
           </div>
         </div>
         {(grid.loading || live.loading) && <div className="loading-bar" />}
+        {r && <PlanSummary r={r} />}
         <div className="scene-wrap" data-testid="facility-scene">
           {bins.length > 0 && (webglAvailable ? (
             <Suspense fallback={<div className="empty">Loading 3D view</div>}>
@@ -122,6 +123,7 @@ export default function OpeningStock({ net }: { net: Network; reducedMotion: boo
             <span><i style={{ background: "transparent", border: "1px solid #1c2730" }} />Wire frame: {PLAN_LABEL[show === "cpsat" ? "abc" : "cpsat"]}</span>
           </div>
         </div>
+        {r && <Placement r={r} part={picked} site={site} onSite={setSite} />}
         <div className="timeline opening-controls">
           <label className="small">Budget{" "}
             <select value={budget ?? ""} onChange={(e) => pickSetting(Number(e.target.value), lead ?? 3)} data-testid="opening-budget">
@@ -294,6 +296,72 @@ function KitJobs({ r }: { r: OpeningComparison }) {
         <p className="small muted">CP-SAT serves pooled kits only to jobs booked at least {r.config.warehouse_lead_days} days ahead
           (booking leads used: {[...new Set(leadPooled.map((j) => j.booking_lead))].sort((x, y) => x - y).join(", ")} days). Walk-ins and short-notice jobs need local kits.</p>
       )}
+    </div>
+  );
+}
+
+/** Spend against the budget cap and on-time readiness, for both plans, in one strip. */
+function PlanSummary({ r }: { r: OpeningComparison }) {
+  const cap = r.config.budget;
+  return (
+    <div className="plan-summary" data-testid="opening-summary">
+      {(["abc", "cpsat"] as PlanKey[]).map((k) => {
+        const p = r.plans[k];
+        if (p.infeasible) return <div key={k} className="plan-row"><b>{PLAN_LABEL[k]}</b><span className="t-short">infeasible</span></div>;
+        return (
+          <div key={k} className="plan-row" data-testid={`summary-${k}`}>
+            <b>{PLAN_LABEL[k]}</b>
+            <span className="meter" title={`${money(p.spend)} of ${money(cap)}`}>
+              <i style={{ width: `${Math.min(100, (p.spend / cap) * 100)}%` }} />
+            </span>
+            <span className="num">{money(p.spend)} of {money(cap)} cap</span>
+            <span className="num"><b>{pct(p.evaluation.weighted_coverage, 1)}</b> jobs parts-ready on time</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * Mirrored shelves for the selected part: ABC on the left, CP-SAT on the right, one row per site.
+ * After a setting change, cells whose units moved show the previous value once the new result is in.
+ */
+function Placement({ r, part, site, onSite }: { r: OpeningComparison; part: string; site: string; onSite: (s: string) => void }) {
+  const prev = useRef<{ key: string; part: string; units: Record<string, number> } | null>(null);
+  const key = `${r.config.budget}|${r.config.warehouse_lead_days}|${r.plans.cpsat.status}`;
+  const now: Record<string, number> = {};
+  for (const s of r.sites) for (const k of ["abc", "cpsat"] as PlanKey[]) now[`${k}|${s}`] = r.plans[k].infeasible ? 0 : units(r.plans[k], s, part);
+  const [was, setWas] = useState<Record<string, number> | null>(null);
+  useEffect(() => {
+    const p = prev.current;
+    if (p && p.part === part && p.key !== key) setWas(p.units);
+    else if (!p || p.part !== part) setWas(null);
+    prev.current = { key, part, units: now };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, part]);
+  const max = Math.max(1, ...Object.values(now));
+  const cell = (k: PlanKey, s: string) => {
+    const n = now[`${k}|${s}`];
+    const w = was?.[`${k}|${s}`];
+    return (
+      <div className={`shelf ${k}`} data-testid={`place-${k}-${s}`}>
+        <span className="units" aria-hidden>{Array.from({ length: Math.min(n, 14) }, (_, i) => <i key={i} />)}</span>
+        <b className="num">{n}</b>
+        {w !== undefined && w !== n && <span className="was" data-testid="placement-change">was {w}</span>}
+      </div>
+    );
+  };
+  return (
+    <div className="placement" data-testid="placement-strip" style={{ ["--max" as string]: max }}>
+      <div className="placement-head"><span>{PLAN_LABEL.abc}</span><b>{part} placement</b><span>{PLAN_LABEL.cpsat}</span></div>
+      {r.sites.map((s) => (
+        <div key={s} className={`placement-row${s === site ? " on" : ""}`}>
+          {cell("abc", s)}
+          <button className="site-btn" aria-pressed={s === site} onClick={() => onSite(s)}>{SITE_LABEL[s] ?? s}</button>
+          {cell("cpsat", s)}
+        </div>
+      ))}
     </div>
   );
 }
