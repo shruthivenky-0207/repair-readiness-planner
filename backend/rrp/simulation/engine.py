@@ -11,7 +11,9 @@ Order of steps inside each simulated day (documented in the README):
 4. Reservations: open jobs, oldest request first, try to reserve their entire
    kit in one operation. A job either gets every part or none.
 5. Backlog measurement: each open job past its requested day that still lacks
-   a complete kit adds one job-day of waiting.
+   a complete kit adds one tick to its internal waiting counter (used by planning
+   lookaheads). Reported KPIs come from `job_metrics`, which applies the need-date
+   contract: need date = requested day + 1, waiting = max(0, ready day - need date).
 6. Planning: each policy sees the same snapshot and the shared feasible actions.
 7. Dispatches: approved actions leave the source today, freight is charged once,
    and the shipment ETA is fixed from the route lead time plus known delays.
@@ -197,16 +199,46 @@ def run(
     return result
 
 
+def need_day(job) -> int:
+    """A job's need date: the day after it is requested (one day to pull parts is on time)."""
+    return job.requested_day + 1
+
+
+def waiting_days_through(ready_day: int | None, need: int, cutoff: int) -> int:
+    """Elapsed days past the need date while the kit is incomplete, observed through the close of `cutoff`.
+
+    A job ready on day r accrues max(0, r - need). A job still missing parts at the cutoff accrues
+    max(0, cutoff - need) and is also reported as overdue. A job due on the cutoff day accrues 0.
+    """
+    end = cutoff if ready_day is None or ready_day > cutoff else ready_day
+    return max(0, end - need)
+
+
 def job_metrics(state: SimState, location: str, horizon_end: int) -> dict:
-    """Metrics for jobs at one location over a horizon ending at `horizon_end` (exclusive)."""
+    """KPIs for jobs at one location over days 0 to `horizon_end - 1` (the cutoff is the close of the last day).
+
+    - jobs: jobs requested in the window
+    - jobs_due: jobs whose need date is on or before the cutoff (the on-time denominator; unresolved jobs included)
+    - on_time_jobs: due jobs parts-ready on or before their own need date
+    - parts_ready_rate: on_time_jobs / jobs_due, or None when no jobs are due
+    - job_days_waiting: sum of waiting_days_through over due jobs
+    - overdue_at_close: due jobs without a complete kit at the closing snapshot of the cutoff day
+    - unresolved_backlog: jobs still missing parts at the cutoff, including ones not yet due
+    """
+    cutoff = horizon_end - 1
     jobs = [js for js in state.jobs.values() if js.job.location == location and js.job.requested_day < horizon_end]
-    graded = [js for js in jobs if js.job.requested_day + 1 < horizon_end]
-    on_time = [js for js in graded if js.ready_day is not None and js.ready_day <= js.job.requested_day + 1]
+    due = [js for js in jobs if need_day(js.job) <= cutoff]
+    on_time = [js for js in due if js.ready_day is not None and js.ready_day <= need_day(js.job)]
+    missing = lambda js: js.ready_day is None or js.ready_day > cutoff  # noqa: E731
     return {
         "jobs": len(jobs),
-        "job_days_waiting": sum(js.waiting_days for js in jobs),
-        "parts_ready_rate": round(len(on_time) / len(graded), 4) if graded else 1.0,
-        "unresolved_backlog": sum(1 for js in jobs if js.status == "open"),
+        "jobs_due": len(due),
+        "on_time_jobs": len(on_time),
+        "job_days_waiting": sum(waiting_days_through(js.ready_day, need_day(js.job), cutoff) for js in due),
+        "parts_ready_rate": round(len(on_time) / len(due), 4) if due else None,
+        "overdue_at_close": sum(1 for js in due if missing(js)),
+        "unresolved_backlog": sum(1 for js in jobs if missing(js)),
+        "cutoff_day": cutoff,
     }
 
 

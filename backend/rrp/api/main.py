@@ -166,7 +166,8 @@ def benchmark_compare(seed: int, a: str, b: str, window: int = 7, dataset: str =
     cmp = compare_runs(runs[a], runs[b], FOCUS, PART, window, w.job_day)
     return {"seed": seed, "dataset": dataset, "spec": make_spec(seed, dataset).as_dict(), "a": a, "b": b,
             "labels": {a: data["policies"].get(a, a), b: data["policies"].get(b, b)},
-            "runs": runs, **cmp, "benchmark_id": data.get("benchmark_id")}
+            "runs": runs, **cmp, "benchmark_id": data.get("benchmark_id"),
+            "weights": q["reward_weights"], "horizon_days": data["config"]["horizon_days"]}
 
 
 @app.get("/api/external/provenance")

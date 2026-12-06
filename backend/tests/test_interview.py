@@ -83,7 +83,7 @@ def test_break_even_cost_is_an_explicit_tie(donor):
     at = evaluate_interview(ScenarioInputs(delay_days=5, donor_extra_job=donor, job_day_cost=pw["break_even_exact"]))
     assert at["ranking"]["tied"] == ["transfer", "expedite"]
     assert at["ranking"]["recommended"] == "transfer"  # ties go to lower freight
-    assert "tie at a score of 240" in at["ranking"]["reason"]
+    assert "tie at a modeled decision cost of $240" in at["ranking"]["reason"]
     t = next(o for o in at["options"] if o["id"] == "transfer")
     assert t["score"] == 240 and t["score_arithmetic"].endswith("= 240")
     above = evaluate_interview(ScenarioInputs(delay_days=5, donor_extra_job=donor, job_day_cost=pw["break_even_exact"] + 0.01))

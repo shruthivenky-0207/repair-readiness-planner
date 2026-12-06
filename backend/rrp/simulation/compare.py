@@ -12,15 +12,20 @@ MARKER_KINDS = ("delay", "dispatch", "receipt", "ready")
 def location_series(frames: list[dict], location: str, part: str) -> list[dict]:
     """Per-day state at one location, read from recorded frames.
 
-    `job_days` is cumulative: the sum of jobs waiting past their requested day,
-    which is exactly how the simulator counts waiting job-days.
+    `waiting` is the overdue count at the day's closing snapshot: jobs past their need date
+    (the day after the request) without a complete kit.
+    `job_days` is waiting job-days accrued through the close of that day. A job overdue at the close
+    of day d-1 adds one job-day on day d, so a job due today and still missing parts at close is
+    overdue with zero elapsed days, and a job ready on day r accrues r - need in total. The last
+    value equals `job_metrics(...)["job_days_waiting"]`.
     """
-    out, cum = [], 0
+    out, cum, prev_overdue = [], 0, 0
     for f in frames:
         loc = f["locations"].get(location, {})
         p = loc.get("parts", {}).get(part, {"on_hand": 0, "reserved": 0, "inbound": 0})
         waiting = loc.get("waiting", 0)
-        cum += waiting
+        cum += prev_overdue
+        prev_overdue = waiting
         out.append({
             "day": f["day"],
             "parts_ready": loc.get("ready", 0) + loc.get("completed", 0),

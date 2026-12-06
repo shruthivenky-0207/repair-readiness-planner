@@ -13,7 +13,7 @@ from rrp.data.fixtures import InterviewScenarioConfig, load_interview_config, lo
 from rrp.domain.models import Network
 from rrp.planning.feasibility import feasible_actions, shortfall_until, transfer_capacity
 from rrp.simulation.compare import location_series, markers
-from rrp.simulation.engine import Dispatch, job_metrics, location_inventory_value, run
+from rrp.simulation.engine import Dispatch, job_metrics, location_inventory_value, need_day, run, waiting_days_through
 from rrp.simulation.state import JobState, SimState, Shipment
 
 RANKING_RULE = (
@@ -112,7 +112,6 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
                                  "route": None, "shortfall": shortfall_until(snap, cfg.focus_location, cfg.focus_part, delayed.eta_day),
                                  "max_qty": 0, "lead_days": 0, "reason": "No new shipment"}
         freight = round(state.freight_spent, 2)
-        score = freight + job_day_cost * (focus["job_days_waiting"] + donor["job_days_waiting"])
         results[opt.id] = {
             "id": opt.id,
             "label": opt.label,
@@ -121,19 +120,23 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
                 "freight": freight,
                 "job_days_waiting": focus["job_days_waiting"],
                 "parts_ready_rate": focus["parts_ready_rate"],
+                "jobs_due": focus["jobs_due"],
+                "on_time_jobs": focus["on_time_jobs"],
+                "overdue_at_close": focus["overdue_at_close"],
                 "unresolved_backlog": focus["unresolved_backlog"],
                 "donor_shortage_job_days": donor["job_days_waiting"],
+                "donor_jobs": donor["jobs"],
                 "focus_inventory_value_end": location_inventory_value(state, cfg.focus_location),
                 "focus_kits_on_hand_end": state.on_hand[(cfg.focus_location, cfg.focus_part)]
                 + state.reserved[(cfg.focus_location, cfg.focus_part)],
             },
-            "score": round(score, 2),
-            "score_breakdown": {"freight": freight, "job_day_cost": job_day_cost,
-                                "job_days": focus["job_days_waiting"] + donor["job_days_waiting"]},
+            "score": None,  # set below from freight added over Wait
+            "score_breakdown": None,
             "jobs": [
                 {"id": js.job.id, "location": js.job.location, "label": js.job.label,
-                 "requested_day": js.job.requested_day, "ready_day": js.ready_day,
-                 "completed_day": js.completed_day, "waiting_days": js.waiting_days,
+                 "requested_day": js.job.requested_day, "need_day": need_day(js.job), "ready_day": js.ready_day,
+                 "completed_day": js.completed_day,
+                 "waiting_days": waiting_days_through(js.ready_day, need_day(js.job), horizon - 1),
                  "reservation": js.reservation}
                 for js in state.jobs.values()
             ],
@@ -150,9 +153,18 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
              "detail": "" if r["id"] == "wait" else f"{r['action']['kind']} {r['action']['qty']}",
              "freight": r["metrics"]["freight"]} for r in results.values()]
     for r in results.values():
+        # modeled decision cost = freight added over Wait + penalty x (Prairie Ridge + Cedar Hollow waiting job-days)
+        added = round(r["metrics"]["freight"] - wait["metrics"]["freight"], 2)
+        jd = r["metrics"]["job_days_waiting"] + r["metrics"]["donor_shortage_job_days"]
+        r["incremental_freight_vs_wait"] = added
+        r["score"] = round(added + job_day_cost * jd, 2)
+        r["score_breakdown"] = {"freight": added, "job_day_cost": job_day_cost, "job_days": jd,
+                                "focus_job_days": r["metrics"]["job_days_waiting"],
+                                "donor_job_days": r["metrics"]["donor_shortage_job_days"],
+                                "penalty": round(job_day_cost * jd, 2)}
         bd = r["score_breakdown"]
         r["score_arithmetic"] = f"{_num(bd['freight'])} + {_num(bd['job_day_cost'])} x {bd['job_days']} = {_num(r['score'])}"
-        r["incremental_freight_vs_wait"] = round(r["metrics"]["freight"] - wait["metrics"]["freight"], 2)
+        r["donor_job_days_added_vs_wait"] = r["metrics"]["donor_shortage_job_days"] - wait["metrics"]["donor_shortage_job_days"]
         a = r["action"]
         r["decisions"] = [{"day": 0, "chosen": r["id"], "detail": "" if r["id"] == "wait" else f"{a['kind']} {a['qty']}",
                            "reason": (f"{a['qty']} kits = min(shortfall {a['shortfall']}, feasible {a['max_qty']})"
@@ -162,8 +174,13 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
                                    "jobs_waiting_for_kits": a["shortfall"],
                                    "donor_feasible": cap.feasible_qty,
                                    "delayed_shipment_eta": delayed.eta_day}}]
+    # A job unresolved under Wait at the cutoff counts as later than any ready day inside the run;
+    # a job unresolved under both is not counted as sooner.
     wait_ready = {j["id"]: j["ready_day"] for j in wait["jobs"]}
     for res in results.values():
+        res["donor_jobs_delayed_vs_wait"] = [
+            j["id"] for j in res["jobs"] if j["location"] == cfg.donor_location
+            and (j["ready_day"] if j["ready_day"] is not None else horizon) > (wait_ready[j["id"]] if wait_ready[j["id"]] is not None else horizon)]
         earlier = [j["id"] for j in res["jobs"]
                    if j["location"] == cfg.focus_location and j["ready_day"] is not None
                    and (wait_ready[j["id"]] is None or j["ready_day"] < wait_ready[j["id"]])]
@@ -173,19 +190,7 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
 
     order = sorted(results.values(), key=lambda r: (r["score"], r["metrics"]["freight"]))
     best = order[0]
-    t, e = results.get("transfer"), results.get("expedite")
-    pairwise = None
-    if t and e:
-        extra_freight = round(e["metrics"]["freight"] - t["metrics"]["freight"], 2)
-        extra_avoided = t["metrics"]["job_days_waiting"] - e["metrics"]["job_days_waiting"]
-        pairwise = {
-            "extra_freight_expedite_vs_transfer": extra_freight,
-            "extra_job_days_avoided": extra_avoided,
-            "extra_jobs_ready_earlier": e["jobs_ready_earlier_count"] - t["jobs_ready_earlier_count"],
-            "break_even_job_day_cost": round(extra_freight / extra_avoided, 2) if extra_avoided > 0 else None,
-            # unrounded, so a client can set the cost exactly at the tie point
-            "break_even_exact": round(extra_freight / extra_avoided, 6) if extra_avoided > 0 else None,
-        }
+    pairwise = _pairwise(results)
     # scores are rounded to cents, so options within half a cent of the best are a tie
     tied = [r["id"] for r in order if abs(r["score"] - best["score"]) < 0.005]
     reason = _recommendation_reason(best, results, pairwise, job_day_cost, tied)
@@ -207,6 +212,15 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
                   "before_break_even": (prior["ranking"]["pairwise"] or {}).get("break_even_job_day_cost")}
 
     first_ready = sum(1 for j in wait["jobs"] if j["location"] == cfg.focus_location and j["ready_day"] == 0)
+    # decision deadline: the earliest day a feasible recovery shipment can land
+    etas = [r["action"]["eta_day"] for r in results.values() if r["id"] != "wait" and r["action"]["qty"] > 0 and r["action"]["eta_day"] is not None]
+    deadline = min(etas) if etas else delayed.eta_day
+    group = [js.job.id for js in snap.jobs.values() if js.job.location == cfg.focus_location and js.job.requested_day <= 0]
+    for res in results.values():
+        ready_by = sorted(j["id"] for j in res["jobs"] if j["id"] in group and j["ready_day"] is not None and j["ready_day"] <= deadline)
+        missing = [{"id": j["id"], "ready_day": j["ready_day"]} for j in res["jobs"] if j["id"] in group and j["id"] not in ready_by]
+        res["by_deadline"] = {"day": deadline, "ready": len(ready_by), "of": len(group), "missing": len(group) - len(ready_by),
+                              "ready_jobs": ready_by, "missing_jobs": sorted(missing, key=lambda m: m["id"])}
     return {
         "scenario_id": cfg.id,
         "scenario_name": cfg.name,
@@ -233,10 +247,50 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
                             for c in cap.commitments],
         },
         "donor_capacity_change": change,
+        "deadline": {"day": deadline, "group": f"{cfg.focus_location} jobs open on day 0", "group_size": len(group),
+                     "basis": "earliest day a feasible recovery shipment can arrive" if etas else "arrival of the delayed shipment (no feasible recovery shipment)"},
+        "definitions": {
+            "need_day": "requested day + 1",
+            "waiting_cutoff_day": horizon - 1,
+            "decision_cost": "freight added over Wait + penalty x (Prairie Ridge + Cedar Hollow waiting job-days)",
+        },
         "options": [results[o.id] for o in cfg.options],
         "ranking": {"rule": RANKING_RULE, "order": [r["id"] for r in order], "recommended": best["id"],
                     "reason": reason, "pairwise": pairwise,
                     "tied": tied if len(tied) > 1 else []},
+    }
+
+
+def _pairwise(results: dict) -> dict:
+    """Expedite against the cheaper recovery it competes with: transfer when transfer is feasible, otherwise wait.
+
+    Break-even = extra freight / extra penalized job-days avoided (Prairie Ridge plus Cedar Hollow). It is None
+    when expedite avoids no additional job-days (no threshold) or when expedite itself is not feasible.
+    """
+    t, e, w = results.get("transfer"), results.get("expedite"), results.get("wait")
+    if not e or not w:
+        return None
+    base = t if t and t["action"]["qty"] > 0 else w
+    jd = lambda r: r["metrics"]["job_days_waiting"] + r["metrics"]["donor_shortage_job_days"]  # noqa: E731
+    extra_freight = round(e["incremental_freight_vs_wait"] - base["incremental_freight_vs_wait"], 2)
+    extra_avoided = jd(base) - jd(e)
+    if e["action"]["qty"] <= 0:
+        status = "no_feasible_expedite"
+    elif extra_avoided <= 0:
+        status = "no_threshold"
+    else:
+        status = "ok"
+    be = extra_freight / extra_avoided if status == "ok" else None
+    return {
+        "base": base["id"],
+        "status": status,
+        "no_feasible_transfer": not (t and t["action"]["qty"] > 0),
+        "extra_freight_expedite_vs_transfer": extra_freight,
+        "extra_job_days_avoided": extra_avoided,
+        "extra_jobs_ready_earlier": e["jobs_ready_earlier_count"] - base["jobs_ready_earlier_count"],
+        "break_even_job_day_cost": round(be, 2) if be is not None else None,
+        # unrounded, so a client can set the cost exactly at the tie point
+        "break_even_exact": round(be, 6) if be is not None else None,
     }
 
 
@@ -253,17 +307,21 @@ def _kits(frame: dict, loc: str, part: str) -> int:
 
 
 def _recommendation_reason(best: dict, results: dict, pairwise: dict | None, cost: float, tied: list[str]) -> str:
-    m = best["metrics"]
+    bd = best["score_breakdown"]
+    name = lambda r: r["label"].split(" ")[0]  # noqa: E731
     if len(tied) > 1:
-        names = " and ".join(results[i]["label"].split(" ")[0] for i in tied)
-        text = (f"{names} tie at a score of {_num(best['score'])}. The ranking rule sends a tie to the lower-freight "
-                f"option, so {best['label']} is listed first (${_num(m['freight'])} freight).")
+        names = " and ".join(name(results[i]) for i in tied)
+        text = (f"{names} tie at a modeled decision cost of ${_num(best['score'])}. The ranking rule sends a tie to the "
+                f"lower-freight option, so {best['label']} is listed first (${_num(bd['freight'])} added freight).")
     else:
-        text = (f"{best['label']} scores {_num(best['score'])} (${_num(m['freight'])} freight + "
-                f"{best['score_breakdown']['job_days']} job-days x ${_num(cost)}).")
-    if pairwise and pairwise["break_even_job_day_cost"] is not None:
-        be = pairwise["break_even_job_day_cost"]
-        text += (f" Expediting costs ${_num(pairwise['extra_freight_expedite_vs_transfer'])} more than transferring "
-                 f"and avoids {pairwise['extra_job_days_avoided']} more job-days, so it pays off when a job-day "
-                 f"of waiting is worth more than ${be:,.2f}. The current job-day cost is ${_num(cost)}.")
+        text = (f"{best['label']} has the lowest modeled decision cost: ${_num(bd['freight'])} added freight + "
+                f"{bd['job_days']} waiting job-days x ${_num(cost)} = ${_num(best['score'])}.")
+    if pairwise and pairwise["status"] == "ok":
+        base = name(results[pairwise["base"]]).lower()
+        text += (f" Expediting costs ${_num(pairwise['extra_freight_expedite_vs_transfer'])} more freight than "
+                 f"{'transferring' if base == 'transfer' else 'waiting'} and avoids {pairwise['extra_job_days_avoided']} more "
+                 f"waiting job-days, so it pays off only when a waiting job-day is worth more than "
+                 f"${pairwise['break_even_job_day_cost']:,.2f}. The current penalty is ${_num(cost)}.")
+    elif pairwise and pairwise["status"] == "no_threshold":
+        text += " Expediting avoids no more waiting job-days than the cheaper option, so no penalty makes it worth the extra freight."
     return text
