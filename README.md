@@ -2,26 +2,29 @@
 
 A service center can have six door actuators on the shelf and still start only one repair. Each repair also needs an $18 mounting kit, and there is one kit. This project plans service parts by the number of repairs they make possible, not by the units on hand.
 
-It is an independent portfolio project. It is not affiliated with Tesla. Every location, part, cost, demand figure, and result in it is synthetic.
+It answers four planning questions for a new service center:
+
+1. Which parts to stock locally, and which to pool at the regional DC.
+2. When to reorder, and how much.
+3. When a shipment is late: wait, transfer from a nearby center, or expedite.
+4. Which of two operating policies is better, and on which day their decisions split.
+
+This is an independent portfolio project. It is not affiliated with Tesla and makes no claims about Tesla's systems, data, or policies. Facilities, parts, costs, jobs, and disruptions are synthetic. One benchmark mode borrows the month-to-month shape of demand from a public dataset, described under [External data](#external-data).
 
 ![Network and Disruption Lab after adding a donor repair](docs/screenshots/disruption-lab.png)
 
-## The decision it helps make
-
-A new service center, Prairie Ridge, is opening in North Texas. The planner has to decide which parts to stock locally, when to replenish, and what to do when a regional DC shipment slips. The main screen answers the last question for a specific case. The normal mounting kit shipment is five days late, so the planner can wait, transfer kits from the nearby Cedar Hollow center, or expedite from the Trinity regional DC. The app shows how many jobs each option makes parts-ready, what it costs, and how much stock the donor can safely give up.
-
-A repair is **parts-ready** when every part in its kit is reserved for it. The simulator reserves the whole kit in one operation, so a job either holds all of its parts or none, and two jobs can never claim the same unit. Parts readiness is tracked separately from repair completion.
+A repair is **parts-ready** when every part in its kit is reserved for it. The simulator reserves the whole kit in one operation, so a job holds all of its parts or none, and two jobs never claim the same unit.
 
 ## Requirements
 
 | Tool | Version | Notes |
 | --- | --- | --- |
-| uv | tested with 0.13.7 | Installs Python 3.12 and the pinned backend packages from `backend/uv.lock`. A different system Python is fine. Very old uv releases may not read the lockfile. |
+| uv | tested with 0.13.7 | Installs Python 3.12 and the pinned backend packages from `backend/uv.lock`. |
 | Python | 3.12 | Fetched by uv. The pinned OR-Tools 9.12 has no wheels for Python 3.14 or newer. |
 | Node.js | 22 or newer (tested with 26.9) | npm 10 or newer. Packages are pinned in `frontend/package-lock.json`. |
 | make, git, curl | any recent | Used by the commands below. |
 
-No API keys, paid services, or network calls are needed at run time.
+No API keys or paid services. After `make setup`, the app runs offline: the saved policy, benchmark, opening grid, and the derived external demand patterns are committed. Only `make import-external` needs the network, to download the public dataset again.
 
 ## Run it
 
@@ -32,7 +35,7 @@ make setup
 make dev
 ```
 
-`make setup` runs `uv sync --frozen` in `backend/` and `npm ci` in `frontend/`. `make dev` loads the fixtures and the saved benchmark into SQLite at `backend/var/rrp.sqlite`, then starts both servers. Press Ctrl+C to stop both.
+`make setup` runs `uv sync --frozen` in `backend/` and `npm ci` in `frontend/`. `make dev` loads fixtures and saved results into SQLite at `backend/var/rrp.sqlite`, then starts both servers. Press Ctrl+C to stop both.
 
 | What | URL |
 | --- | --- |
@@ -40,23 +43,33 @@ make dev
 | API health | http://127.0.0.1:8000/api/health |
 | API docs | http://127.0.0.1:8000/docs |
 
-Quick check from another terminal. Both commands should print `"status":"ok"` and `"benchmark_available":true`. The second goes through the dashboard's proxy, so it confirms the two services can reach each other.
+Quick check from another terminal. Both should print `"status":"ok"` and `"benchmark_available":true`. The second goes through the dashboard's proxy.
 
 ```bash
 curl -s http://127.0.0.1:8000/api/health
 curl -s http://localhost:5173/api/health
 ```
 
-The saved Q-learning policy and benchmark results are committed in `backend/rrp/data/results/`, so the dashboard opens with real results without retraining.
-
 ## 90-second walkthrough
 
-1. Open http://localhost:5173. The Network and Disruption Lab is the first tab. Click **Load interview scenario** (or press L).
-2. Read the kit strip at the top right. Prairie Ridge has 6 actuators and 1 kit, so **1 of 6 jobs** is parts-ready. The orange dashed lane in the scene is shipment SH-1001: 5 kits, moved from day 2 to **day 7**.
-3. Look at the Recovery options table. **Transfer** sends 3 kits from Cedar Hollow for **$45**. **Expedite** sends 5 kits from Trinity DC for **$240**. Both arrive on day 1, so 3 and 5 jobs become parts-ready earlier. Job-days waiting drop from 30 to 12 (transfer) or 0 (expedite). The text under the table says expediting costs **$195 more** and that it pays off only above $16.25 per job-day. At the default $15 per job-day, **Transfer** is recommended.
-4. Click **Transfer** (or press 2), then **Play** (Space). Watch the green lane carry 3 kits on day 0 and the strip go to 4 of 6 on day 1. Press 3 to replay Expedite: 6 of 6 on day 1.
-5. Click **Add donor repair** (or press D). Cedar Hollow now has a third scheduled repair on day 4. The readout beside the button changes to **3 struck through, 2 kits**. The donor panel shows the arithmetic: 6 unreserved, minus 3 committed, minus 1 protected reserve, equals 2. Transfer now unblocks 2 jobs, expedite buys 18 more avoided job-days for the same $195, the break-even falls to $10.83, and the recommendation switches to **Expedite**.
-6. In **Explain this decision**, click "Why this transfer quantity?" for the same calculation in sentences, sourced from the run id shown at the top of the panel.
+1. Open http://localhost:5173. The Network and Disruption Lab loads the interview scenario. The top strip says what went wrong: the Trinity DC to Prairie Ridge shipment SH-1001 (5 mounting kits) moved from day 2 to day 7, **5 of 6 jobs** are missing parts, and the planner can wait, transfer 3, or expedite 5.
+2. Read the decision table on the right. **Transfer** sends 3 kits from Cedar Hollow for $45, arriving day 1. **Expedite** sends 5 kits from Trinity DC for $240, arriving day 1. Each column shows its score as arithmetic: wait `0 + 15 x 30 = 450`, transfer `45 + 15 x 12 = 225`, expedite `240 + 15 x 0 = 240`. Transfer wins at $15 per waiting job-day. Expediting pays off only above **$16.25**.
+3. Press **Play** (Space) to watch the transfer lane carry 3 kits and the readiness count rise on day 1.
+4. Click **Add donor repair** (D). Cedar Hollow gains a repair on day 4, so it can give up 6 unreserved, minus 3 committed, minus 1 reserve, equals **2** kits. Transfer now scores `45 + 15 x 18 = 315`, the break-even falls to **$10.83**, and the recommendation switches to **Expedite**. The Explain panel says why, using the run id shown in the header.
+5. Click **Side by side** (C), then **Jump to first decision difference** (J). Transfer and expedite replay on one shared timeline with a synced camera.
+6. Open **Policy Benchmark**. Two operating policies replay the same held-out scenario. Press J for the first decision difference, then **Decision before waiting splits**. The panel shows what each policy could see, its feasible options, its choice, and the next 7 days.
+7. **Opening Stock** compares the ABC rule with CP-SAT on the same budget. The mounting kit is selected, so the dock shows where each plan puts it and which jobs it covers.
+
+## What each view shows
+
+| View | Question | Main controls |
+| --- | --- | --- |
+| Network and Disruption Lab | Wait, transfer, or expedite for the late kit shipment | delay, walk-ins, job-day cost, donor repair, reset, single or side by side |
+| Opening Stock | Stock locally or pool at the DC; ABC rule or CP-SAT | budget, DC lead time, minimum critical coverage (live solve), plan and site in 3D, part selection |
+| Replenishment | When and how much to reorder; fixed or adaptive min/max | part, demand multiplier, actual lead time, day scrubber |
+| Policy Benchmark | Which operating policy is better, and where it loses | dataset, seed, left and right policy, jump to differences, experiment tabs |
+
+![Policy Benchmark replay at the decision before waiting splits](docs/screenshots/decision-difference.png)
 
 ## Architecture
 
@@ -67,205 +80,274 @@ flowchart LR
     Open["Opening Stock"]
     Rep["Replenishment"]
     Bench["Policy Benchmark"]
-    Scene["Shared 3D scene\n(React Three Fiber, 2D SVG fallback)"]
+    Scene["3D scene (React Three Fiber)\n2D SVG fallback, camera sync"]
   end
-  subgraph API["FastAPI routes: validation and serialization"]
+  subgraph API["FastAPI: validation and serialization"]
     R1["/api/scenarios/interview/run"]
-    R2["/api/opening-stock"]
-    R3["/api/replenishment"]
-    R4["/api/benchmarks/*"]
-    R5["/api/explain"]
+    R2["/api/opening/grid, /api/opening/solve"]
+    R3["/api/replenishment/compare"]
+    R4["/api/benchmarks/latest, /compare"]
+    R5["/api/explain, /api/external/provenance"]
   end
   subgraph Core["Python backend"]
-    Dom["domain: locations, routes, parts,\nrepair types, jobs, shipments"]
-    Plan["planning: demand, CP-SAT opening stock,\nmin/max, pooling, shared feasibility"]
-    Sim["simulation: daily event loop,\nscenario options, replays"]
-    Learn["learning: Q-learning, benchmark"]
+    Dom["domain: network, parts, kits, jobs"]
+    Plan["planning: demand, ABC, CP-SAT,\nmin/max, feasibility"]
+    Sim["simulation: daily event loop,\nscenario options, run comparison"]
+    Learn["learning: policies, Q-learning,\nrolling horizon, benchmark"]
+    Ext["data/external: importer, provenance"]
   end
   DB[("SQLite: scenarios,\nrun history, benchmarks")]
-  Files[("fixtures/*.json\nresults/*.json")]
+  Files[("fixtures/*.json\nresults/*.json\nexternal/carparts_patterns.json")]
   Lab & Open & Rep & Bench --> Scene
   UI -- "typed JSON over /api (Vite proxy)" --> API
   API --> Plan & Sim & Learn
   Plan & Sim & Learn --> Dom
+  Learn --> Ext
   API --> DB
   Files --> DB
 ```
 
-The backend is the only place that does inventory arithmetic, scoring, ranking, or policy evaluation. The frontend sends inputs and renders the returned numbers. Every response carries a run id and input hash, and the views show which run produced what you are looking at. Requests are latest-wins, so a slow earlier response cannot replace the scenario currently selected.
+The backend does all inventory arithmetic, scoring, ranking, and policy evaluation; the frontend renders what it returns. Every interview run gets a run id and input hash. Requests are latest-wins, and each view checks that a response matches the current selection (dataset, seed, and policy pair) before showing it. Benchmark summaries are precomputed; decision traces for one seed are computed on request in well under a second.
 
 | Path | Contents |
 | --- | --- |
 | `backend/rrp/domain` | Pydantic models for the network, parts, compatibility, repair templates, and jobs |
-| `backend/rrp/data` | Fixtures, SQLite store, saved results |
-| `backend/rrp/planning` | Demand estimate, CP-SAT opening stock, min/max, pooling, shared action feasibility |
-| `backend/rrp/simulation` | Daily event loop, interview scenario, replenishment runs |
-| `backend/rrp/learning` | Benchmark environment, policies, Q-learning, evaluation |
+| `backend/rrp/data` | Fixtures, SQLite store, external importer, saved results |
+| `backend/rrp/planning` | Demand estimate, opening stock (single center and network), min/max, feasibility |
+| `backend/rrp/simulation` | Daily event loop, interview scenario, replenishment runs, run comparison |
+| `backend/rrp/learning` | Benchmark environment, four policies, Q-learning, evaluation |
 | `backend/rrp/api` | FastAPI routes and request schemas |
-| `frontend/src` | Views, shared scene, typed API client |
+| `frontend/src` | Views, shared scene, timeline, typed API client |
 
-## How the models work
+## Methods
 
-### Opening stock (CP-SAT)
+### Interview scenario score
 
-Decision: an integer number of packs of each of 15 parts for Prairie Ridge's first 28 days.
+Options are ranked by **freight + job-day cost x (waiting job-days at Prairie Ridge + donor shortage job-days)**, lowest first; ties go to lower freight. A donor's transferable quantity is its unreserved stock, minus kits committed to its own repairs in the next 14 days, minus a protected reserve. Inbound donor stock is not counted because it can slip too. Recovery quantities are sized to jobs that would wait for the next receipt and already have their other kit parts.
 
-Objective, solved in two passes:
+### Opening stock: ABC rule or CP-SAT
 
-1. Maximize expected weighted repair coverage. This is the mean, over 24 sampled demand scenarios, of the sum over repair types of weight times jobs that receive a complete kit.
-2. At that coverage, minimize spend.
+Two new centers (Prairie Ridge and Brazos Bend) open together. Stock can sit at either center or in a shared pool at Trinity DC. Both methods get the same budget, storage per site, DC supply, pack sizes, compatible parts, and demand model.
 
-Constraints for every demand sample: covered jobs cannot exceed sampled demand; every covered job takes one compatible part per kit line; and for each part, units used across all repair types together cannot exceed units stocked. That last constraint allocates shared parts such as M8 fasteners across competing repairs. Constraints on the plan: units equal pack size times packs; units cannot exceed the DC's opening supply; total cost is within budget; total storage is within the center's capacity.
+- **Demand.** 28 days of Poisson repair jobs per center, repair type, and vehicle group, from comparable centers' rates times each center's synthetic vehicle population. Booking leads are 0 days (30% of jobs), 1 (15%), 3 (25%), and 7 (30%). In 30% of samples the DC lead time is 3 days longer for the whole horizon.
+- **Dispatch, shared by both methods.** Jobs are served in booking order and reserve their whole kit or nothing. A part can come from the pool only if the DC lead time in that sample is at most the job's booking lead; otherwise it must be local. A kit may mix local and pooled parts. No unit is used twice, and nothing is replenished inside the 28 days. The rule uses only what is known when the job is booked.
+- **ABC rule.** Parts are ranked by 28-day usage times unit cost. The top share of usage value is class A, the next slice class B, the rest class C. Each class stocks mean plus z standard deviations, with class A optionally pooled at the DC. Critical parts get at least the class B factor and a local pack. Packs are added in priority order until budget, storage, or supply binds. The thresholds, the three z factors, and A placement are tuned over a 144-point grid on the fit samples, so the baseline is the best version of the rule, not a default one.
+- **CP-SAT.** Integer packs per part and site. Stage one maximizes weighted on-time complete-kit coverage over the fit samples under the dispatch constraints. Stage two holds that coverage and minimizes spend, starting from the stage-one plan. An optional constraint sets a minimum critical-repair coverage.
+- **Scoring.** Plans are fit on 16 samples (seed 7) and scored on 200 separate samples (seed 10007). Weighted coverage = weighted jobs with a complete kit on time / weighted jobs demanded.
 
-Demand per repair type and vehicle group is Poisson. Its rate is the comparable centers' repair rate (repairs per vehicle-day, by model and age band) times Prairie Ridge's synthetic vehicle population. Plans are fit on 24 samples (seed 7) and scored on 200 separate samples (seed 10007). The baseline stocks each part on its own, toward its mean usage plus one standard deviation, adding one pack per part per round in criticality order under the same budget, storage, and supply limits. It never checks whether kits are complete.
-
-At the default $11,000 budget:
-
-| | CP-SAT | Part-by-part |
-| --- | --- | --- |
-| Actual spend | $10,954 | $10,993 |
-| Weighted repair coverage (held-out) | 94.1% | 67.1% |
-| Coverage in the worst 10% of samples | 88.2% | 57.8% |
-| Jobs with complete kits, mean of 69.1 | 65.0 | 50.2 |
-| Stock that cannot form a kit | $88 | $333 |
-
-The solver proves both passes optimal in about 0.05 seconds. It stocks zero high-voltage contactors. That agrees with the pooling table, which sends this slow, $520 part to the DC: about 0.12 uses a week cost $7.78 a week to ship on demand, against $10.12 a week to hold locally.
-
-### Demand versus orders
-
-The Opening Stock view also shows a comparable center's brake hardware history. Requests average 9.75 a week, but consumption shows 9.12 because 5 requests went unmet. Weekly batched orders have a coefficient of variation of 0.58, against 0.32 for requests. Demand estimates use requests (consumption plus unmet), not orders.
-
-### Min/max replenishment
-
-Inventory position counts each unit and each job once:
+### Replenishment: fixed or adaptive min/max
 
 ```
 position = unreserved on hand + inbound in transit - backorders
-```
-
-Backorders are units needed by due jobs that do not hold a kit yet. Reserved units are left out of on-hand, and their jobs are left out of backorders.
-
-```
 min = ceil(mu x L + z x sigma x sqrt(L))
 max = min + max(pack size, ceil(mu x 7))
 ```
 
-z is 1.65, 1.28, or 0.84 for high, medium, or low criticality. When position is at or below min, the policy orders max minus position, rounds up to whole packs, caps at what the DC can ship, and sends it on the standard route. ETA is today plus lead time plus any known route delay. **Fixed** uses the planning estimate and quoted lead time. **Adaptive** re-estimates mu and sigma from the last 14 days of requests and uses the longer of the quoted and recently realized lead times. Scheduled jobs whose kits will not be covered before the next feasible receipt are listed as at risk.
+Backorders are units owed to due jobs that do not hold a kit. When position is at or below min, the policy orders max minus position, rounded up to whole packs and capped by what the DC can ship. **Fixed** uses the planning estimate and quoted lead time. **Adaptive** re-estimates mu and sigma from the last 14 days of requests and uses the longer of the quoted and recently realized lead times. The view runs both on the same job stream and shows on-hand, inbound, commitments, position, min/max, the pack-rounded order, source, ETA, and jobs at risk before the next receipt.
 
 ### Daily simulator event order
 
-Each simulated day runs these steps in order:
+1. Receipts (a route disruption starting today first pushes ETAs on that route).
+2. Completions consume reserved parts.
+3. Requests: booked jobs become visible; due jobs join the backlog.
+4. Reservations, oldest first, whole kit at once.
+5. Backlog measurement: each overdue job without a kit adds one job-day.
+6. Planning: every policy sees the same snapshot and feasible menu.
+7. Dispatches leave today; freight is charged once.
 
-1. **Receipts.** Shipments due today arrive. A route disruption that starts today first pushes the ETA of shipments in transit on that route.
-2. **Completions.** Parts-ready jobs whose service time has passed consume their reserved parts.
-3. **Requests.** Jobs booked today become visible as scheduled, and jobs whose requested day has come join the open backlog.
-4. **Reservations.** Open jobs, oldest first, try to reserve their whole kit in one operation.
-5. **Backlog measurement.** Each open job past its requested day without a full kit adds one job-day.
-6. **Planning.** Each policy sees the same snapshot and the same feasible actions.
-7. **Dispatches.** Approved shipments leave the source today, freight is charged once, and the ETA is fixed.
+Every unit is unreserved, reserved, in transit, or consumed, and tests check the total never changes.
 
-Every unit is always in exactly one state: unreserved, reserved, in transit, or consumed. Tests check that this total never changes. A donor's transferable quantity is its unreserved stock, minus kits committed to its own scheduled repairs in the next 14 days, minus its protected reserve. Donor inbound shipments are not counted because they can slip too. Recovery shipments are sized to the jobs that would otherwise wait for the next receipt **and** already have their other kit parts. A kit sent to a job with no actuator unblocks nothing.
+### Operating policies
 
-The walkthrough ranks options by **freight + $15 x (job-days at the new center + donor shortage job-days)**, lowest first, with ties going to lower freight. A higher-freight option wins only when the waiting it removes, valued at the job-day cost, is worth more than its extra freight.
+Scope: one constrained part, the mounting kit at Prairie Ridge, with Cedar Hollow as donor and Trinity DC as source, over 60-day episodes. Actuators are held ample so the experiment isolates the kit decision. Scenarios mix route delays (+4 to +9 days for 6 to 14 days), demand spikes (x2 to x3 for 7 to 14 days, synthetic dataset only), and donor schedule changes.
 
-### Q-learning experiment
+All four policies see the same observation and the same feasible menu each day: wait, replenish, transfer, expedite, replenish + transfer, replenish + expedite. The observation includes a demand regime computed from bookings already seen (spike when requests in the last 7 days are at least 3 and at least 1.8 times the planned 7-day volume).
 
-Scope: one constrained part, the mounting kit at Prairie Ridge, with Cedar Hollow as donor and Trinity DC as source, over 60-day episodes. Actuators are held ample so the experiment isolates the kit decision. Scenarios are seeded and mix route delays (+4 to +9 days for 6 to 14 days), demand spikes (x2 to x3 for 7 to 14 days), and donor schedule changes.
+- **Fixed min/max** replenishes at its fixed min and never recovers.
+- **Adaptive min/max with recovery rule** replenishes at its adaptive min. When kits are needed before a receipt two or more days away, it transfers if the donor covers at least half the need, otherwise expedites.
+- **Rolling horizon** scores each feasible action by simulating the next H days on a planning copy of the state, then following the adaptive rule. The copy keeps stock, reservations, in-transit shipments, booked jobs, and route conditions in force today. Unbooked jobs are replaced by a forecast from observed bookings, and disruptions that have not started are dropped. H is picked from {3, 5, 7} on training seeds (5 won) and frozen.
+- **Q-learning** is tabular: state is position minus adaptive min, kits needed before the next receipt, overdue jobs, days to next receipt, regime, and donor capacity. Trained for 15,000 episodes on synthetic seeds 1000 to 1399 (alpha 0.1, gamma 0.95, epsilon 1.0 to 0.05), then frozen. It is not retrained for the external dataset.
+
+**Modeled operating cost** per scenario = $15 per waiting job-day at Prairie Ridge + network freight (including the donor's reorders after a transfer) + $0.25 per kit held per day + $15 per donor shortage job-day. Opening spend is reported separately.
+
+## Results
+
+All numbers below come from the committed `backend/rrp/data/results/benchmark.json` (`bench-d7c994c33b70`, Q-table `fd949240b953`) and `opening_grid.json`, regenerated with the commands under [Reproduce](#reproduce).
+
+### Opening stock, $18,000 budget, 3-day DC lead
+
+200 held-out samples, 151.8 jobs demanded per sample across both centers.
+
+| | ABC rule (tuned) | CP-SAT | CP-SAT minus ABC |
+| --- | --- | --- | --- |
+| Spend | $17,988 | $17,992 | $4 |
+| Weighted coverage | 61.4% | 83.1% | +21.7 pp |
+| Job coverage | 66.8% | 83.6% | +16.8 pp |
+| Critical repair coverage (75.5 jobs per sample) | 50.1% | 87.0% | +36.9 pp |
+| Jobs without a complete kit, mean | 50.4 | 24.9 | -25.5 |
+| Coverage, worst 10% of samples | 56.2% | 77.5% | |
+| Stock unused after 28 days | $3,822 | $1,802 | |
+| Value pooled at the DC | $0 | $4,574 | |
+
+CP-SAT coverage stage: OPTIMAL. Spend stage: stopped at its 15 s limit with a feasible plan at that coverage. Total solve time 23 s. The tuned ABC rule kept every class local; its best fit-sample setting was `a_share 0.7, z_a 0, z_b 0.5, z_c 1.0`.
+
+Across the grid (budgets $12,000 to $21,000, DC lead 1 to 8 days), CP-SAT leads by 12.8 to 30.5 points of weighted coverage. The lead time matters less than expected. At 8 days no booking lead is long enough to use the pool, so CP-SAT keeps everything local and still reaches 82.9% at $18,000. Most of its gain comes from buying complete kits, not from pooling. Some grid points stop at the time limit as FEASIBLE with gaps up to 0.2%; the view shows each status.
+
+For the mounting kit, the ABC rule puts 7 at Prairie Ridge and 6 at Brazos Bend. CP-SAT puts 4, 5, and 5 in the pool, and serves pooled kits only to jobs booked at least 3 days ahead.
+
+**Earlier single-center check, kept separately.** The first version planned Prairie Ridge alone with no pool, against a part-by-part rule, at $11,000. Rerun for this revision: CP-SAT 94.1% weighted coverage for $10,954; part-by-part 67.1% for $10,993. It uses a different model and denominator (one center, 69.1 jobs per sample), so it does not compare with the table above.
+
+![Opening Stock: ABC rule versus CP-SAT, mounting kit selected](docs/screenshots/opening-stock.png)
+
+### Daily operations, 300 held-out scenarios per dataset
+
+Interview Scenario (synthetic). Mean per 60-day scenario; plus or minus is the 95% interval for the mean.
+
+| | Fixed min/max | Adaptive + rule | Rolling horizon | Q-learning |
+| --- | --- | --- | --- | --- |
+| Modeled cost | $591 (21) | $578 (15) | **$555** (15) | $601 (23) |
+| Waiting job-days | 5.15 | **0.00** | 0.62 | 4.94 |
+| On-time parts-ready | 95.1% | **100%** | 98.7% | 93.4% |
+| Network freight | **$440** | $462 | $455 | $445 |
+| Holding cost | **$73** | $116 | $90 | $81 |
+| Donor shortage job-days | 0.02 | 0.02 | 0.01 | 0.02 |
+| Backlog at day 60 | 0.02 | 0.00 | 0.02 | 0.10 |
+| Decision time, mean | 0.12 ms | 0.19 ms | 2.6 ms | 0.20 ms |
+
+External Benchmark (public demand shape, held-out months):
+
+| | Fixed min/max | Adaptive + rule | Rolling horizon | Q-learning |
+| --- | --- | --- | --- | --- |
+| Modeled cost | $508 (60) | $465 (31) | **$411** (33) | $431 (46) |
+| Waiting job-days | 7.23 | **0.00** | 0.40 | 3.86 |
+| On-time parts-ready | 96.3% | **100%** | 99.1% | 96.1% |
+| Network freight | $300 | $336 | $321 | **$295** |
+| Holding cost | $99 | $128 | $83 | **$79** |
+
+Paired differences on the same scenarios (first minus second):
+
+| Dataset | Comparison | Cost difference | 95% CI | First cheaper in |
+| --- | --- | --- | --- | --- |
+| Interview | Rolling horizon vs adaptive + rule | -$22.79 | -$32.21 to -$13.37 | 69% |
+| Interview | Adaptive + rule vs Q-learning | -$22.87 | -$39.69 to -$6.05 | 48% |
+| Interview | Adaptive + rule vs fixed | -$12.92 | -$25.17 to -$0.67 | 51% |
+| External | Rolling horizon vs adaptive + rule | -$53.76 | -$64.52 to -$43.00 | 81% |
+| External | Rolling horizon vs Q-learning | -$20.22 | -$43.05 to $2.61 | 23% |
+| External | Q-learning vs adaptive + rule | -$33.54 | -$55.88 to -$11.20 | 80% |
+
+Normal versus disrupted (Interview, mean cost): with no route delay or donor change (75 scenarios), Q-learning is cheapest at $500, ahead of rolling horizon at $515. With a route delay or donor change (225 scenarios), rolling horizon is cheapest at $569 and Q-learning is the most expensive at $634.
+
+Job-day cost sensitivity: re-pricing the same runs, rolling horizon has the lowest mean cost from $10 to $45 per job-day on both datasets. At $5, fixed min/max (Interview) and Q-learning (External) come out ahead, because waiting is then cheap enough to accept.
+
+**Recommendation.** Use rolling horizon for daily kit decisions. It is cheapest on both datasets and across the plausible range of job-day costs, at about 2.6 ms per decision. Against Q-learning on the external data the mean gap is not significant, and rolling horizon is cheaper in only 23% of paired scenarios. It wins on average because it loses less in the bad cases.
+
+### Opening plus operations (lifecycle)
+
+The default opening plan sets Prairie Ridge's starting kits (ABC 7, CP-SAT 4); then each policy runs the same 300 Interview scenarios.
+
+| Policy | ABC start | CP-SAT start | CP-SAT minus ABC (95% CI) |
+| --- | --- | --- | --- |
+| Fixed min/max | $573 | $591 | $17.69 ($12.47 to $22.91) |
+| Adaptive + rule | $561 | $578 | $16.78 ($12.17 to $21.38) |
+| Rolling horizon | **$537** | $555 | $18.44 ($13.72 to $23.16) |
+| Q-learning | $584 | $601 | $16.88 (-$0.91 to $34.67) |
+
+The ABC start is cheaper to operate for every policy, by about $17 per scenario, because it holds 3 more kits locally. Two cautions. Opening spend and the other 14 parts are not in these costs. And the 5 kits CP-SAT pools at Trinity DC are not added to the operating simulation, whose DC already holds ample stock, so this comparison favors the ABC start. Read it as the policy ranking holding for either starting point, not as ABC beating CP-SAT.
+
+![Lifecycle matrix](docs/screenshots/lifecycle-matrix.png)
+
+### The first benchmark, kept for reference
+
+The first benchmark (`bench-db8f63390ab6`, Q-table `744fe65345ea`) was rerun before this revision and reproduced exactly: fixed $590.96, adaptive + rule $578.04, Q-learning $551.62. Q-learning ranked first then. In that version the demand regime in its state was read from the scenario generator, which tells the policy about a spike the moment it starts. This revision computes the regime from bookings already observed, and retrained Q-learning now averages $600.91. The two rules reproduce to the cent ($590.96 and $578.04), so the change is in Q-learning's information, not in the scenarios. The saved file is `backend/rrp/data/results/benchmark_v1.json`.
+
+### Loss cases
+
+**Rolling horizon's worst scenario** (Interview seed 50196, select "Replay the loss case"): a +9-day route delay on days 25 to 38, triple demand on days 39 to 50, and 3 added donor jobs. Rolling horizon costs $1,019 against the rule's $733. It waits on day 0 where the rule orders 4, places its first order on day 4, and picks up 4 waiting job-days. The larger loss is day 41. Its forecast comes from bookings already seen, so it lags the spike, and it orders 10 and expedites 8 kits ($360 of expedite freight). Its freight totals $859 against the rule's $597.
+
+**Q-learning's worst scenario against the rule** (seed 50119, the default replay): a +7-day route delay on days 32 to 45. The first decision difference is day 0 (the rule orders 5; Q-learning waits). The decision before waiting splits is day 12: with 0 kits on the shelf, 10 inbound in 2 days, and 1 kit owed, the rule orders 5 and Q-learning waits. Over the next week that costs 1 job-day. The real damage comes in the delay window, where Q-learning finishes at 50 job-days and $1,239 against the rule's 0 and $544. The state buckets days to next receipt as none, 0 to 1, 2 to 4, and 5 or more, so a 5-day wait and a 12-day wait look the same.
+
+![Synchronized replay, Adaptive + rule and Q-learning](docs/screenshots/policy-benchmark.png)
+
+## External data
+
+The External Benchmark mode takes the timing and lumpiness of demand from:
+
+> Car Parts Dataset (with Missing Values), Monash Time Series Forecasting Repository. Rakshitha Godahewa, Christoph Bergmeir, Geoff Webb, Rob Hyndman, Pablo Montero-Manso. Version 2, published 2020-08-21. DOI [10.5281/zenodo.4656022](https://zenodo.org/records/4656022). License [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Originally from the R package expsmooth (Hyndman, 2015).
 
 | | |
 | --- | --- |
-| State | position minus adaptive min (5 buckets), kits needed before the next receipt (3), overdue jobs (3), days to next receipt (4), demand regime (2), donor transferable kits (3) |
-| Actions | wait, replenish, transfer, expedite, replenish + transfer, replenish + expedite. Infeasible actions are masked. |
-| Reward | negative of: network freight (including the donor's own reorders after a transfer) + $15 per job-day at Prairie Ridge + $0.25 per kit held per day + $15 per donor shortage job-day |
-| Training | tabular Q-learning, alpha 0.1, gamma 0.95, epsilon 1.0 to 0.05, 15,000 episodes on training seeds 1000 to 1399, RNG seed 42, about 100 seconds |
-| Evaluation | policy frozen, 300 held-out seeds 50000 to 50299, all policies on identical streams |
+| Download | `make import-external` fetches the zip from Zenodo into `backend/var/external/` (not committed) and checks md5 `7b104f4549c0b10ad22299304d5fee63`. sha256 `80557703397c7dca6c007bd28930b0e213e529f428afd02e5af87804fdc38ee1`. |
+| Source rows | 2,674 monthly series x 51 months = 136,374 series-months, 1998-01 to 2002-03 |
+| Validation | unique names, equal length, one start date, non-negative integer units. 165 series have missing months (6,122 values); they are dropped, not zero-filled. |
+| Selection | 498 series with no missing months and a training-period mean of at least 1 unit a month |
+| Split | chronological. Training months 1 to 33 (1998-01 to 2000-09); held out months 34 to 51 (2000-10 to 2002-03). Each series is divided by its training-period mean only. |
+| Use | Each scenario picks a series and two consecutive months; the scaled values multiply the daily job rate at Prairie Ridge. Training seeds draw training months; held-out seeds draw held-out months. |
+| From the data | series name, start month, monthly units sold |
+| Generated | daily repair jobs (Poisson around the scaled level), booking leads, the network, route delays, donor changes, costs, lead times |
 
-All three policies get the same observation and the same action menu each day, with the same quantity rules. Replenish orders up to the adaptive max. Transfer sends the smaller of kits needed and donor capacity. Expedite sends kits needed. How each one chooses:
+**Caveat.** These are monthly sales of car parts by a US automobile company, not repair demand. Months where a part was out of stock may understate demand, and the data gives no way to recover it. The benchmark uses the series only for the shape of demand over time, not its level. The derived file committed in the repo, `backend/rrp/data/external/carparts_patterns.json`, holds the selected series, scaled factors, and the provenance record above, as allowed by CC BY 4.0 with attribution.
 
-- **Fixed min/max** replenishes from its fixed min and max and never recovers.
-- **Adaptive min/max with recovery rule** replenishes at its adaptive min. When kits are needed before a receipt two or more days away, it transfers if the donor covers at least half of the need, and otherwise expedites.
-- **Q-learning** takes the feasible action with the highest learned value.
-
-## Benchmark results
-
-300 held-out scenarios. Means, with a 95% interval for the mean on total cost:
-
-| | Fixed min/max | Adaptive + rule | Q-learning |
-| --- | --- | --- | --- |
-| Total cost | $591 (plus or minus 21) | $578 (plus or minus 15) | **$552** (plus or minus 22) |
-| Job-days waiting | 5.15 | **0.00** | 4.28 |
-| On-time parts-ready | 95.1% | **100%** | 95.3% |
-| Network freight | $440 | $462 | **$402** |
-| Avg kit inventory value | **$88** | $139 | $102 |
-| Donor shortage job-days | 0.02 | 0.02 | 0.02 |
-
-Paired on the same scenarios, Q-learning costs $26 less than adaptive + rule (95% interval $12 to $41 less) and is cheaper in 69% of scenarios. It costs $39 less than fixed min/max and is cheaper in 71%. Adaptive + rule costs $13 less than fixed (interval $1 to $25 less) but is cheaper in only 51% of scenarios.
-
-By disruption condition (mean total cost; a scenario can have several conditions):
-
-| Condition | Scenarios | Fixed | Adaptive + rule | Q-learning |
-| --- | --- | --- | --- | --- |
-| Demand spike | 151 | $640 | $619 | **$595** |
-| Donor change | 129 | $611 | $592 | **$572** |
-| Route delay | 163 | $647 | **$610** | $631 |
-| No disruption | 31 | $478 | $482 | **$397** |
-
-**Takeaway.** Q-learning wins on average by spending less on freight and accepting some waiting. The rule never lets a job wait, but it pays for that in freight and inventory. Under route delays, the rule is better.
-
-**Observed failure case.** Seed 50120 combines a +9-day route delay on days 25 to 38, double demand on days 20 to 28, and four added donor jobs. Q-learning ordered 10 kits on day 23, and the delay that began on day 25 pushed that receipt to day 35. It waited while overdue jobs rose to 7, transferred one kit on day 29, did not reorder until day 36, and finished with 66 job-days and a cost of $1,553. Adaptive + rule reacted to the longer quoted lead time on day 25 by ordering 19 kits, expedited 1 and 2 kits on days 30 and 33, kept job-days at 0, and cost $849 (with $692 of freight against Q-learning's $493). The state lumps "receipt in 5 days" with "receipt in 10 days", which is one reason the policy cannot tell a short wait from a long one. Open the Policy Benchmark tab to replay this seed. It is selected by default.
-
-![Policy Benchmark with the failure case replay](docs/screenshots/policy-benchmark.png)
-
-### Reproduce the benchmark
+## Reproduce
 
 ```bash
-cd backend
-uv run python -m rrp.cli train       # retrains and overwrites rrp/data/results/q_policy.json (about 100 s)
-uv run python -m rrp.cli benchmark   # re-evaluates on 300 held-out seeds and overwrites benchmark.json (about 6 s)
+make import-external  # download and validate the public dataset (network needed once)
+make train            # retrain Q-learning, about 2 minutes -> q_policy.json
+make opening          # ABC vs CP-SAT over 4 budgets x 4 lead times, about 8 minutes -> opening_grid.json
+make benchmark        # 4 policies x 2 datasets x 300 seeds + lifecycle, about 40 s -> benchmark.json
+make results          # all four in order
 ```
 
-`make train` and `make benchmark` do the same from the repository root. Training is seeded, so the same commands on the same package versions reproduce the committed numbers. `benchmark` also reloads the results into SQLite, and a running API serves them on the next request. Add `--scenarios N` to `benchmark` for a different sample size, or `--episodes N` to `train` for a different training budget.
-
-## Limitations
-
-- **Synthetic data.** Repair rates, populations, costs, lead times, and disruptions are invented so the mechanics can be shown. The numbers say nothing about any real network.
-- **Modeled readiness.** Parts-ready means the kit is reserved in the model. It ignores technician capacity, bays, mis-picks, damaged parts, and parts found missing only during the repair. Each job needs one fixed kit with no substitutions beyond the listed compatible parts.
-- **Opening stock** assumes Poisson demand with known rates and no replenishment inside the 28-day opening window.
-- **Q-learning scope.** The experiment covers one kit, with ample actuators, three locations, and 60-day episodes. The tabular state is coarse, and the policy was tuned on the same scenario generator it is tested on, though with different seeds. The result shows the setup works and where it fails. It does not show that RL would beat a well-tuned rule on a real network. The interval on the average win is about plus or minus $14.
-- **Job-day cost.** The $15 job-day cost drives every ranking. The walkthrough reports the break-even value so the reader can apply their own.
+Training, tuning, and evaluation are seeded. On the pinned package versions, `train` and `benchmark` reproduce the committed numbers exactly; this was checked for this revision. CP-SAT runs with 8 workers and a time limit, so a grid point that stops at the limit can return a slightly different plan on another machine; the status column says when that happened. `benchmark` reloads results into SQLite; restart `make dev` to pick them up.
 
 ## Tests
 
 ```bash
-make test        # backend: 50 pytest tests (walkthrough numbers, three-to-two donor change, shared-part
-                 # contention, duplicate reservations, conservation, delays, CP-SAT and min/max hand cases, RL)
+make test        # 65 backend tests: walkthrough numbers, donor capacity change, conservation, delays,
+                 # comparison alignment, CP-SAT constraints, ABC and CP-SAT dispatch, importer validation,
+                 # rolling-horizon information boundary, seed separation, frozen policies
 make typecheck   # frontend TypeScript check
 make build       # frontend production build
-make e2e         # 11 Playwright tests, including the full interview walkthrough (see below)
+make e2e         # 16 Playwright tests: walkthrough, side-by-side replay, opening, replenishment,
+                 # benchmark datasets and loss case, WebGL fallback, reduced motion
 ```
 
-Before the first `make e2e`, install the test browser once with `cd frontend && npx playwright install chromium`. The e2e tests start the API and dashboard if they are not already running.
+Before the first `make e2e`, install the browser once: `cd frontend && npx playwright install chromium`. The e2e tests start both servers if they are not running.
+
+## Limitations
+
+- **Synthetic network.** Facilities, populations, costs, lead times, and disruptions are invented. The numbers say nothing about any real network.
+- **Parts-ready is not repair-ready.** Technician capacity, bays, mis-picks, damaged parts, and diagnosis changes are outside the parts-ready metric. A job with a reserved kit can still wait for a technician.
+- **Opening stock** assumes Poisson demand at known rates, fixed booking-lead shares, and no replenishment inside 28 days.
+- **Operating benchmark** covers one kit at one center over 60 days. The lifecycle experiment carries over only that kit's starting stock at Prairie Ridge.
+- **Q-learning** has a coarse tabular state and was trained on the same generator it is tested on, with different seeds. It shows where a learned policy helps and where it fails; it is not evidence that RL beats a well-tuned rule on a real network.
+- **External data** shapes demand only; it is sales history with possible stock-out censoring.
+- **Job-day cost** drives every ranking. The views report break-even values and a sensitivity table so readers can apply their own.
 
 ## Troubleshooting
 
-- **Port already in use.** Run `lsof -i :8000` or `lsof -i :5173` to find the process. Or pick other ports: `make dev API_PORT=8001 UI_PORT=5174`. The dashboard proxy follows `API_PORT`.
-- **`uv sync` picks the wrong Python, or OR-Tools fails to install.** The backend needs Python 3.12. Run `uv python install 3.12`, then `make setup` again. Python 3.14 or newer is not supported by the pinned OR-Tools.
+- **Port already in use.** `lsof -i :8000` or `lsof -i :5173` finds the process. Or run `make dev API_PORT=8001 UI_PORT=5174`; the dashboard proxy follows `API_PORT`.
+- **`uv sync` picks the wrong Python or OR-Tools fails to install.** Run `uv python install 3.12`, then `make setup`.
 - **`npm ci` fails.** Check `node --version` (22 or newer). Delete `frontend/node_modules` and rerun `make setup`.
-- **The dashboard says it cannot reach the planning API.** The API is not running or is on another port. Check `curl -s http://127.0.0.1:8000/api/health`.
-- **Blank or slow 3D view.** If the browser has no WebGL, the app switches to a 2D map with the same data and shows a "WebGL unavailable" badge. To force that view, add `?webgl=off` to the URL. The Reduced motion checkbox in the top bar steps replays one day at a time and snaps the camera.
-- **Stale results after editing fixtures.** Run `make clean-db` and then `make dev`.
+- **"Cannot reach the planning API".** The API is not running or is on another port: `curl -s http://127.0.0.1:8000/api/health`.
+- **"No saved benchmark" or "No opening grid".** Results are missing from `backend/rrp/data/results/`. Run `make opening` and `make benchmark`, then restart `make dev`.
+- **`make import-external` fails with a checksum mismatch.** The download was cut short or the record changed. Run `cd backend && uv run python -m rrp.cli import-external --force-download`.
+- **Blank or slow 3D view.** Without WebGL the app switches to a 2D map with the same data. Add `?webgl=off` to the URL to force it. The Reduced motion checkbox steps replays a day at a time.
+- **Stale results after editing fixtures.** Run `make clean-db`, then `make dev`.
 
 ## Keyboard
 
-| Key | Action in the Disruption Lab |
-| --- | --- |
-| L | Load interview scenario |
-| 1, 2, 3 | Replay wait, transfer, expedite |
-| D | Add or remove the donor repair |
-| Space | Play or pause |
-| Left, Right | Step one day |
-| R | Reset camera |
+| Key | Disruption Lab | Policy Benchmark |
+| --- | --- | --- |
+| Space | Play or pause | Play or pause |
+| Left, Right | Step one day | Step one day |
+| 1, 2, 3 | Replay wait, transfer, expedite | |
+| D | Add or remove the donor repair | |
+| C | Toggle side by side | |
+| J | Jump to first decision difference | Jump to first decision difference |
+| N | | Next decision difference |
+| L | Reset to the original fixture | |
+| R | Reset camera | |
 
 ## License and notices
 
-Code in this repository is for portfolio review. Third-party packages keep their own licenses: OR-Tools (Apache 2.0), FastAPI, Pydantic, React, three.js, React Three Fiber and Drei (MIT), and Public Sans (SIL Open Font License 1.1).
+Code in this repository is for portfolio review. Third-party packages keep their own licenses: OR-Tools (Apache 2.0), FastAPI, Pydantic, React, three.js, React Three Fiber and Drei (MIT), and Public Sans (SIL Open Font License 1.1). The Car Parts dataset is used under CC BY 4.0 with the attribution above.

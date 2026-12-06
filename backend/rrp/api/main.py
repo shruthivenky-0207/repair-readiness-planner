@@ -7,8 +7,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
-from rrp.api.schemas import (ExplainRequest, InterviewRunRequest, OpeningStockRequest, ReplenishmentRequest,
-                             RunEnvelope)
+from rrp.api.schemas import (ExplainRequest, InterviewRunRequest, OpeningNetworkRequest, OpeningStockRequest,
+                             ReplenishmentCompareRequest, ReplenishmentRequest, RunEnvelope)
 from rrp.planning.demand import batching_view, estimate_repair_demand
 from rrp.planning.opening_stock import opening_stock
 from rrp.planning.pooling import pooling_analysis
@@ -102,38 +102,32 @@ def run_replenishment(req: ReplenishmentRequest) -> RunEnvelope:
     return RunEnvelope(run=meta, result=result)
 
 
+def _bench_or_404() -> dict:
+    data = get_store().latest_benchmark()
+    if data is None or "datasets" not in data:
+        raise HTTPException(404, "No saved benchmark. Run: make benchmark")
+    return data
+
+
+def _dataset_or_422(data: dict, dataset: str) -> dict:
+    if dataset not in data["datasets"]:
+        raise HTTPException(422, f"Unknown dataset {dataset}. Choose from {', '.join(data['datasets'])}")
+    return data["datasets"][dataset]
+
+
 @app.get("/api/benchmarks/latest")
-def latest_benchmark(include_rows: bool = False) -> dict:
-    data = get_store().latest_benchmark()
-    if data is None:
-        raise HTTPException(404, "No saved benchmark. Run: cd backend && uv run python -m rrp.cli benchmark")
-    out = {k: v for k, v in data.items() if k not in ("replays",) and (include_rows or k != "rows")}
-    out["replay_seeds"] = sorted(int(s) for s in data.get("replays", {}))
-    out["held_out_seed_list"] = sorted({r["seed"] for r in data.get("rows", [])})
+def latest_benchmark(dataset: str = "synthetic", include_rows: bool = False) -> dict:
+    """Precomputed summaries for one dataset. Rows only on request; traces come from /compare."""
+    data = _bench_or_404()
+    block = _dataset_or_422(data, dataset)
+    out = {k: v for k, v in data.items() if k != "datasets"}
+    out["dataset"] = dataset
+    out["available_datasets"] = list(data["datasets"])
+    out["result"] = {k: v for k, v in block.items() if include_rows or k != "rows"}
+    if dataset == "external":
+        from rrp.data.external import provenance
+        out["provenance"] = provenance()
     return out
-
-
-@app.get("/api/benchmarks/replay/{seed}")
-def benchmark_replay(seed: int) -> dict:
-    """Replay one held-out seed for all three policies with the frozen Q-table, with full decision traces."""
-    from rrp.data.fixtures import RESULTS_DIR
-    from rrp.learning.benchmark import POLICIES, evaluate_one
-    from rrp.learning.env import RewardWeights, make_spec
-    import json as _json
-
-    data = get_store().latest_benchmark()
-    if data is None:
-        raise HTTPException(404, "No saved benchmark")
-    lo, hi = data["config"]["held_out_seeds"]
-    if not lo <= seed <= hi:
-        raise HTTPException(422, f"Seed must be a held-out seed between {lo} and {hi}")
-    cached = data.get("replays", {}).get(str(seed))
-    if cached is None:
-        q = _json.loads((RESULTS_DIR / "q_policy.json").read_text())
-        w = RewardWeights(**q["reward_weights"])
-        cached = {p: evaluate_one(seed, p, q["q_table"], w, trace=True) for p in POLICIES}
-    return {"seed": seed, "spec": make_spec(seed).as_dict(), "policies": cached,
-            "benchmark_created": data.get("created_at"), "config": data["config"]}
 
 
 _q_cache: dict | None = None
@@ -149,28 +143,73 @@ def _q_policy() -> dict:
 
 
 @app.get("/api/benchmarks/compare")
-def benchmark_compare(seed: int, a: str, b: str, window: int = 7) -> dict:
+def benchmark_compare(seed: int, a: str, b: str, window: int = 7, dataset: str = "synthetic") -> dict:
     """Two policies on one held-out seed, aligned by day, with the first decision difference."""
     from rrp.learning.benchmark import POLICIES, evaluate_one
     from rrp.learning.env import FOCUS, PART, RewardWeights, make_spec
     from rrp.simulation.compare import compare_runs
 
-    data = get_store().latest_benchmark()
-    if data is None:
-        raise HTTPException(404, "No saved benchmark. Run: make benchmark")
+    data = _bench_or_404()
+    _dataset_or_422(data, dataset)
     for p in (a, b):
         if p not in POLICIES:
             raise HTTPException(422, f"Unknown policy {p}. Choose from {', '.join(POLICIES)}")
     lo, hi = data["config"]["held_out_seeds"]
     if not lo <= seed <= hi:
         raise HTTPException(422, f"Seed must be a held-out seed between {lo} and {hi}")
+    if not 1 <= window <= 28:
+        raise HTTPException(422, "Window must be 1 to 28 days")
     q = _q_policy()
     w = RewardWeights(**q["reward_weights"])
-    runs = {p: evaluate_one(seed, p, q["q_table"], w, trace=True) for p in (a, b)}
+    h = data["config"]["rolling_horizon"]["lookahead_days"]
+    runs = {p: evaluate_one(seed, p, q["q_table"], w, trace=True, dataset=dataset, lookahead=h) for p in (a, b)}
     cmp = compare_runs(runs[a], runs[b], FOCUS, PART, window, w.job_day)
-    return {"seed": seed, "spec": make_spec(seed).as_dict(), "a": a, "b": b,
+    return {"seed": seed, "dataset": dataset, "spec": make_spec(seed, dataset).as_dict(), "a": a, "b": b,
             "labels": {a: data["policies"].get(a, a), b: data["policies"].get(b, b)},
             "runs": runs, **cmp, "benchmark_id": data.get("benchmark_id")}
+
+
+@app.get("/api/external/provenance")
+def external_provenance() -> dict:
+    from rrp.data.external import provenance
+    try:
+        return provenance()
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@app.get("/api/opening/grid")
+def opening_grid() -> dict:
+    """Precomputed ABC versus CP-SAT results over the budget and warehouse lead time grid."""
+    import json as _json
+    from rrp.data.fixtures import RESULTS_DIR
+    path = RESULTS_DIR / "opening_grid.json"
+    if not path.exists():
+        raise HTTPException(404, "No opening grid. Run: make benchmark")
+    return _json.loads(path.read_text())
+
+
+@app.post("/api/opening/solve")
+def opening_solve(req: OpeningNetworkRequest) -> dict:
+    """Live solve for settings outside the grid, such as a minimum critical coverage target."""
+    from dataclasses import replace
+    from rrp.planning.opening_network import OpeningConfig, opening_comparison
+    cfg = replace(OpeningConfig(), budget=req.budget, warehouse_lead_days=req.warehouse_lead_days,
+                  critical_target=req.critical_target)
+    return opening_comparison(cfg)
+
+
+@app.post("/api/replenishment/compare")
+def replenishment_compare(req: ReplenishmentCompareRequest) -> dict:
+    """Fixed and adaptive min/max on the same part, location, demand draw, and lead time."""
+    net = load_network()
+    if req.part not in {p.id for p in net.parts}:
+        raise HTTPException(422, f"Unknown part {req.part}")
+    if req.location not in {loc.id for loc in net.locations if loc.kind.value == "service_center"}:
+        raise HTTPException(422, f"{req.location} is not a service center")
+    params = req.model_dump()
+    runs = {pol: replenishment_run(**params, policy=pol) for pol in ("fixed", "adaptive")}
+    return {"inputs": params, "runs": runs}
 
 
 @app.get("/api/runs")

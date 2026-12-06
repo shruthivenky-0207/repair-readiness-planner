@@ -1,28 +1,41 @@
-"""Train the Q-learning policy and benchmark it against min/max policies on held-out scenarios.
+"""Train the Q-learning policy and benchmark four operating policies on held-out scenarios.
 
     python -m rrp.cli train       # writes rrp/data/results/q_policy.json
-    python -m rrp.cli benchmark   # writes rrp/data/results/benchmark.json using the frozen policy
+    python -m rrp.cli benchmark   # writes rrp/data/results/benchmark.json from the frozen policy
+
+Experiments (opening stock, experiment 1, lives in rrp.planning.opening_network):
+  2. daily operations: all four policies from identical inventory and open orders, per dataset
+  3. lifecycle: each opening allocation's mounting kits at Prairie Ridge as the starting stock,
+     crossed with all four policies, on the same seeds and horizon
+
+Every run of a seed sees the same exogenous stream (job arrivals, route delays, demand level,
+donor schedule changes), generated from the seed alone.
 """
 
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import math
 import time
 from datetime import datetime, timezone
-from dataclasses import asdict, dataclass
+import os
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import asdict, dataclass, field, replace
 
 import numpy as np
 
 from rrp.data.fixtures import RESULTS_DIR
-from rrp.learning.env import DONOR, FOCUS, HORIZON, PART, RewardWeights, build_episode, make_spec
-from rrp.learning.policies import (ACTIONS, STATE_DOC, AdaptiveRule, FixedMinMax, QLearner, donor_background)
+from rrp.learning.env import DATASETS, DONOR, FOCUS, HORIZON, PART, RewardWeights, build_episode, make_spec
+from rrp.learning.policies import (ACTIONS, STATE_DOC, AdaptiveRule, FixedMinMax, QLearner, RollingHorizon,
+                                   donor_background)
 from rrp.simulation.engine import job_metrics, run
 
-POLICIES = ["fixed_minmax", "adaptive_rule", "q_learning"]
+POLICIES = ["fixed_minmax", "adaptive_rule", "rolling_horizon", "q_learning"]
 LABELS = {"fixed_minmax": "Fixed min/max", "adaptive_rule": "Adaptive min/max + recovery rule",
-          "q_learning": "Q-learning"}
+          "rolling_horizon": "Rolling horizon", "q_learning": "Q-learning"}
+JOB_DAY_SENSITIVITY = [5, 10, 15, 20, 30, 45]
 
 
 @dataclass
@@ -35,12 +48,6 @@ class TrainConfig:
     epsilon_start: float = 1.0
     epsilon_end: float = 0.05
     rng_seed: int = 42
-
-
-@dataclass
-class EvalConfig:
-    held_out_seed_start: int = 50_000
-    scenarios: int = 300
 
 
 def train(cfg: TrainConfig | None = None, weights: RewardWeights | None = None, progress: bool = True) -> dict:
@@ -83,44 +90,66 @@ def train(cfg: TrainConfig | None = None, weights: RewardWeights | None = None, 
     return out
 
 
-def make_policy(name: str, spec, q_table: dict | None, weights: RewardWeights, trace: bool = False):
+@dataclass
+class EvalConfig:
+    held_out_seed_start: int = 50_000
+    scenarios: int = 300
+    datasets: tuple[str, ...] = DATASETS
+    lookahead_candidates: tuple[int, ...] = (3, 5, 7)
+    tune_seeds: int = 40  # training seeds used to pick the rolling-horizon lookahead
+    lifecycle_dataset: str = "synthetic"
+    workers: int = field(default_factory=lambda: min(8, os.cpu_count() or 1))
+
+
+def make_policy(name: str, spec, q_table: dict | None, weights: RewardWeights, trace: bool = False, lookahead: int = 5):
     if name == "fixed_minmax":
         return FixedMinMax(spec, weights=weights, trace=trace)
     if name == "adaptive_rule":
         return AdaptiveRule(spec, weights=weights, trace=trace)
+    if name == "rolling_horizon":
+        return RollingHorizon(spec, lookahead=lookahead, weights=weights, trace=trace)
     if name == "q_learning":
         frozen = {k: list(v) for k, v in (q_table or {}).items()}
         return QLearner(spec, frozen, epsilon=0.0, learning=False, weights=weights, trace=trace)
     raise ValueError(name)
 
 
-def evaluate_one(seed: int, policy: str, q_table: dict | None, weights: RewardWeights, trace: bool = False) -> dict:
-    spec = make_spec(seed)
+def evaluate_one(seed: int, policy: str, q_table: dict | None, weights: RewardWeights, trace: bool = False,
+                 dataset: str = "synthetic", start_kits: int | None = None, lookahead: int = 5) -> dict:
+    spec = make_spec(seed, dataset)
+    if start_kits is not None:
+        spec = replace(spec, start_kits=start_kits)
     st = build_episode(spec)
-    pol = make_policy(policy, spec, q_table, weights, trace)
+    pol = make_policy(policy, spec, q_table, weights, trace, lookahead)
     sim = run(st, spec.horizon, [donor_background(spec), pol], record=trace, parts_of_interest={PART})
     focus = job_metrics(st, FOCUS, spec.horizon)
     donor = job_metrics(st, DONOR, spec.horizon)
     w = weights
     system_freight = st.freight_spent  # includes the donor's own reorders after transfers
-    total = (w.job_day * focus["job_days_waiting"] + w.freight * system_freight + w.holding_per_kit_day * pol.kit_days
-             + w.donor_job_day * donor["job_days_waiting"])
+    parts = {"waiting": w.job_day * focus["job_days_waiting"], "freight": w.freight * system_freight,
+             "holding": w.holding_per_kit_day * pol.kit_days, "donor": w.donor_job_day * donor["job_days_waiting"]}
+    lat = sorted(pol.latency_ms)
     row = {
-        "seed": seed, "policy": policy, "conditions": spec.conditions,
+        "seed": seed, "policy": policy, "dataset": dataset, "start_kits": spec.start_kits, "conditions": spec.conditions,
         "job_days": focus["job_days_waiting"], "parts_ready_rate": focus["parts_ready_rate"],
-        "freight": round(system_freight, 2), "focus_freight": round(pol.freight, 2), "avg_inventory_value": round(pol.kit_days / spec.horizon * 18.0, 2),
-        "avg_kits_on_hand": round(pol.kit_days / spec.horizon, 2),
+        "freight": round(system_freight, 2), "focus_freight": round(pol.freight, 2),
+        "avg_inventory_value": round(pol.kit_days / spec.horizon * 18.0, 2),
+        "avg_kits_on_hand": round(pol.kit_days / spec.horizon, 2), "kit_days": pol.kit_days,
+        "holding_cost": round(parts["holding"], 2),
         "donor_shortage_job_days": donor["job_days_waiting"], "unresolved_backlog": focus["unresolved_backlog"],
-        "jobs": focus["jobs"], "total_cost": round(total, 2),
+        "jobs": focus["jobs"], "total_cost": round(sum(parts.values()), 2),
+        "cost_parts": {k: round(v, 2) for k, v in parts.items()},
+        "latency_ms_mean": round(sum(lat) / len(lat), 3) if lat else 0.0,
+        "latency_ms_p95": round(lat[int(0.95 * (len(lat) - 1))], 3) if lat else 0.0,
     }
     if trace:
         row["frames"] = [_slim(f) for f in sim.frames]
         row["decisions"] = pol.records
+        row["spec"] = spec.as_dict()
         row["events"] = [{"day": e.day, "kind": e.kind, "location": e.location, "text": e.text, "qty": e.qty,
                           "part": e.part} for e in sim.events
                          if e.kind in ("delay", "dispatch", "receipt", "ready", "rejected")
                          and e.location in (FOCUS, DONOR, "DC-TRN") and (e.part in (PART, "") or e.kind == "ready")]
-        row["spec"] = spec.as_dict()
     return row
 
 
@@ -140,11 +169,94 @@ def _stats(values: list[float]) -> dict:
             "median": round(float(np.median(a)), 3), "p90": round(float(np.percentile(a, 90)), 3)}
 
 
-METRICS = ["total_cost", "job_days", "parts_ready_rate", "freight", "avg_inventory_value", "donor_shortage_job_days",
-           "unresolved_backlog"]
+METRICS = ["total_cost", "job_days", "parts_ready_rate", "freight", "holding_cost", "avg_inventory_value",
+           "donor_shortage_job_days", "unresolved_backlog"]
+
+_worker_q: dict | None = None
 
 
-def benchmark(q_policy: dict, cfg: EvalConfig | None = None, progress: bool = True) -> dict:
+def _init_worker(q_table: dict) -> None:
+    global _worker_q
+    _worker_q = q_table
+
+
+def _task(args: tuple) -> dict:
+    seed, policy, weights, dataset, start_kits, lookahead = args
+    return evaluate_one(seed, policy, _worker_q, RewardWeights(**weights), dataset=dataset, start_kits=start_kits,
+                        lookahead=lookahead)
+
+
+def run_tasks(tasks: list[tuple], q_table: dict, workers: int) -> list[dict]:
+    """Evaluate in parallel. Results do not depend on worker count: each task is seeded by its own seed."""
+    if workers <= 1:
+        _init_worker(q_table)
+        return [_task(t) for t in tasks]
+    with ProcessPoolExecutor(max_workers=workers, initializer=_init_worker, initargs=(q_table,)) as ex:
+        return list(ex.map(_task, tasks, chunksize=8))
+
+
+def tune_lookahead(q_table: dict, weights: RewardWeights, cfg: EvalConfig, train_lo: int) -> dict:
+    """Pick the rolling-horizon lookahead on training seeds only, then freeze it."""
+    seeds = [train_lo + i for i in range(cfg.tune_seeds)]
+    tasks = [(s, "rolling_horizon", asdict(weights), "synthetic", None, h) for h in cfg.lookahead_candidates for s in seeds]
+    rows = run_tasks(tasks, q_table, cfg.workers)
+    means = {h: round(float(np.mean([r["total_cost"] for r in rows[i * len(seeds):(i + 1) * len(seeds)]])), 2)
+             for i, h in enumerate(cfg.lookahead_candidates)}
+    best = min(means, key=lambda h: (means[h], h))
+    return {"lookahead_days": best, "mean_cost_by_lookahead": means, "tuning_seeds": [seeds[0], seeds[-1]]}
+
+
+def summarize(rows: list[dict], policies: list[str], seeds: list[int], key=lambda r: r["policy"]) -> dict:
+    by = {p: {r["seed"]: r for r in rows if key(r) == p} for p in policies}
+    summary = {p: {m: _stats([by[p][s][m] for s in seeds]) for m in METRICS} for p in policies}
+    summary_parts = {p: {k: round(float(np.mean([by[p][s]["cost_parts"][k] for s in seeds])), 2)
+                         for k in ("waiting", "freight", "holding", "donor")} for p in policies}
+    ranking = sorted(policies, key=lambda p: summary[p]["total_cost"]["mean"])
+    paired = {}
+    for a, b in itertools.combinations(ranking, 2):
+        d = {m: _stats([by[a][s][m] - by[b][s][m] for s in seeds]) for m in METRICS}
+        d["a_better_cost_share"] = round(float(np.mean([by[a][s]["total_cost"] < by[b][s]["total_cost"] for s in seeds])), 3)
+        paired[f"{a} - {b}"] = d
+    conditions = sorted({c for r in rows for c in r["conditions"]})
+    by_condition = {}
+    for c in conditions:
+        cs = [s for s in seeds if c in by[policies[0]][s]["conditions"]]
+        by_condition[c] = {"scenarios": len(cs), **{p: {m: round(float(np.mean([by[p][s][m] for s in cs])), 3)
+                                                         for m in ("total_cost", "job_days", "freight", "parts_ready_rate",
+                                                                   "donor_shortage_job_days")} for p in policies}}
+    any_disruption = [s for s in seeds if "route delay" in by[policies[0]][s]["conditions"] or "donor change" in by[policies[0]][s]["conditions"]]
+    normal = [s for s in seeds if s not in set(any_disruption)]
+    split = {}
+    for name, ss in (("no route delay or donor change", normal), ("route delay or donor change", any_disruption)):
+        split[name] = {"scenarios": len(ss), **{p: round(float(np.mean([by[p][s]["total_cost"] for s in ss])), 2) if ss else None
+                                                for p in policies}}
+    sensitivity = []
+    for v in JOB_DAY_SENSITIVITY:
+        costs = {p: round(float(np.mean([by[p][s]["cost_parts"]["freight"] + by[p][s]["cost_parts"]["holding"]
+                                          + v * (by[p][s]["job_days"] + by[p][s]["donor_shortage_job_days"])
+                                          for s in seeds])), 2) for p in policies}
+        sensitivity.append({"job_day_cost": v, "mean_cost": costs, "ranking": sorted(policies, key=lambda p: costs[p])})
+    latency = {p: {"mean_ms": round(float(np.mean([by[p][s]["latency_ms_mean"] for s in seeds])), 3),
+                   "p95_ms": round(float(np.percentile([by[p][s]["latency_ms_p95"] for s in seeds], 95)), 3)} for p in policies}
+    return {"scenario_count": len(seeds), "summary": summary, "cost_parts_mean": summary_parts, "ranking_by_mean_cost": ranking,
+            "paired_differences": paired, "by_condition": by_condition, "normal_vs_disrupted": split,
+            "job_day_sensitivity": sensitivity, "decision_latency": latency}
+
+
+def featured(rows: list[dict], seeds: list[int], ranking: list[str]) -> dict:
+    by = {p: {r["seed"]: r for r in rows if r["policy"] == p} for p in POLICIES}
+    gap = lambda a, b, s: by[a][s]["total_cost"] - by[b][s]["total_cost"]  # noqa: E731
+    out = {"q_worst_vs_rule": max(seeds, key=lambda s: gap("q_learning", "adaptive_rule", s)),
+           "q_best_vs_rule": min(seeds, key=lambda s: gap("q_learning", "adaptive_rule", s))}
+    top, second = ranking[0], ranking[1]
+    out["top_policy_worst"] = {"seed": max(seeds, key=lambda s: gap(top, second, s)), "policy": top, "versus": second}
+    out["top_policy_worst"]["cost_gap"] = round(gap(top, second, out["top_policy_worst"]["seed"]), 2)
+    out["q_worst_vs_rule_gap"] = round(gap("q_learning", "adaptive_rule", out["q_worst_vs_rule"]), 2)
+    return out
+
+
+def benchmark(q_policy: dict, cfg: EvalConfig | None = None, progress: bool = True,
+              lifecycle_start_kits: dict[str, int] | None = None) -> dict:
     cfg = cfg or EvalConfig()
     weights = RewardWeights(**q_policy["reward_weights"])
     q_table = q_policy["q_table"]
@@ -153,55 +265,63 @@ def benchmark(q_policy: dict, cfg: EvalConfig | None = None, progress: bool = Tr
     train_hi = train_lo + q_policy["train_config"]["train_scenarios"]
     assert not any(train_lo <= s < train_hi for s in seeds), "held-out seeds overlap training seeds"
     t0 = time.perf_counter()
-    rows = []
-    for i, seed in enumerate(seeds):
-        for p in POLICIES:
-            rows.append(evaluate_one(seed, p, q_table, weights))
-        if progress and (i + 1) % 50 == 0:
-            print(f"evaluated {i + 1}/{len(seeds)} scenarios")
-    by = {p: {r["seed"]: r for r in rows if r["policy"] == p} for p in POLICIES}
-    summary = {p: {m: _stats([by[p][s][m] for s in seeds]) for m in METRICS} for p in POLICIES}
-    pairs = [("q_learning", "adaptive_rule"), ("q_learning", "fixed_minmax"), ("adaptive_rule", "fixed_minmax")]
-    paired = {}
-    for a, b in pairs:
-        paired[f"{a} - {b}"] = {m: _stats([by[a][s][m] - by[b][s][m] for s in seeds]) for m in METRICS}
-        paired[f"{a} - {b}"]["a_better_cost_share"] = round(
-            float(np.mean([by[a][s]["total_cost"] < by[b][s]["total_cost"] for s in seeds])), 3)
-    conditions = sorted({c for r in rows for c in r["conditions"]})
-    by_condition = {}
-    for c in conditions:
-        cs = [s for s in seeds if c in by["fixed_minmax"][s]["conditions"]]
-        by_condition[c] = {"scenarios": len(cs), **{p: {m: round(float(np.mean([by[p][s][m] for s in cs])), 3)
-                                                         for m in ("total_cost", "job_days", "freight", "parts_ready_rate",
-                                                                   "donor_shortage_job_days")} for p in POLICIES}}
-    # observed failure case: where Q-learning does worst against the rule-based policy
-    worst = max(seeds, key=lambda s: by["q_learning"][s]["total_cost"] - by["adaptive_rule"][s]["total_cost"])
-    best = min(seeds, key=lambda s: by["q_learning"][s]["total_cost"] - by["adaptive_rule"][s]["total_cost"])
-    ranking = sorted(POLICIES, key=lambda p: summary[p]["total_cost"]["mean"])
+    tuned = tune_lookahead(q_table, weights, cfg, train_lo)
+    h = tuned["lookahead_days"]
+    if progress:
+        print(f"rolling horizon lookahead {h} days (training seeds), costs {tuned['mean_cost_by_lookahead']}")
+    w = asdict(weights)
+    datasets = {}
+    for ds in cfg.datasets:
+        rows = run_tasks([(s, p, w, ds, None, h) for s in seeds for p in POLICIES], q_table, cfg.workers)
+        block = summarize(rows, POLICIES, seeds)
+        block["featured_seeds"] = featured(rows, seeds, block["ranking_by_mean_cost"])
+        block["held_out_seed_list"] = seeds
+        block["rows"] = [{k: v for k, v in r.items() if k not in ("cost_parts",)} | {"cost_parts": r["cost_parts"]} for r in rows]
+        datasets[ds] = block
+        if progress:
+            print(f"{ds}: " + ", ".join(f"{p} {block['summary'][p]['total_cost']['mean']:.1f}" for p in block["ranking_by_mean_cost"]))
+    lifecycle = None
+    if lifecycle_start_kits:
+        combos = [(plan, kits, p) for plan, kits in lifecycle_start_kits.items() for p in POLICIES]
+        rows = run_tasks([(s, p, w, cfg.lifecycle_dataset, kits, h) for plan, kits, p in combos for s in seeds], q_table, cfg.workers)
+        for r in rows:
+            r["combo"] = next(f"{plan}|{r['policy']}" for plan, kits, p in combos if p == r["policy"] and kits == r["start_kits"])
+        keys = [f"{plan}|{p}" for plan, _, p in combos]
+        lc = summarize(rows, keys, seeds, key=lambda r: r["combo"])
+        lifecycle = {"dataset": cfg.lifecycle_dataset, "start_kits": lifecycle_start_kits, "combos": keys,
+                     "scenario_count": len(seeds), "summary": {k: {m: lc["summary"][k][m] for m in ("total_cost", "job_days", "freight", "holding_cost", "parts_ready_rate")} for k in keys},
+                     "ranking_by_mean_cost": lc["ranking_by_mean_cost"],
+                     "paired_opening_effect": {p: {m: _stats([next(r for r in rows if r["seed"] == s and r["combo"] == f"cpsat|{p}")[m]
+                                                               - next(r for r in rows if r["seed"] == s and r["combo"] == f"abc|{p}")[m]
+                                                               for s in seeds]) for m in ("total_cost", "job_days")}
+                                               for p in POLICIES} if {"abc", "cpsat"} <= set(lifecycle_start_kits) else None}
+        if progress:
+            print("lifecycle: " + ", ".join(f"{k} {lc['summary'][k]['total_cost']['mean']:.1f}" for k in lc["ranking_by_mean_cost"]))
     q_hash = hashlib.sha256(json.dumps(q_table, sort_keys=True).encode()).hexdigest()[:12]
-    bench_id = hashlib.sha256(json.dumps([asdict(cfg), q_hash], sort_keys=True).encode()).hexdigest()[:12]
+    cfg_d = {k: v for k, v in asdict(cfg).items() if k != "workers"}
+    bench_id = hashlib.sha256(json.dumps([cfg_d, q_hash, lifecycle_start_kits], sort_keys=True).encode()).hexdigest()[:12]
     return {
         "benchmark_id": f"bench-{bench_id}",
         "q_table_hash": q_hash,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "config": {"eval": asdict(cfg), "train": q_policy["train_config"], "reward_weights": q_policy["reward_weights"],
+        "config": {"eval": cfg_d, "train": q_policy["train_config"], "reward_weights": q_policy["reward_weights"],
                    "horizon_days": HORIZON, "held_out_seeds": [seeds[0], seeds[-1]],
-                   "training_seeds": [train_lo, train_hi - 1]},
-        "policies": {p: LABELS[p] for p in POLICIES},
-        "scenario_count": len(seeds),
-        "summary": summary,
-        "paired_differences": paired,
-        "by_condition": by_condition,
-        "ranking_by_mean_cost": ranking,
-        "rows": [{k: v for k, v in r.items()} for r in rows],
-        "featured_seeds": {"q_worst_vs_rule": worst, "q_best_vs_rule": best},
-        "replays": {str(s): {p: evaluate_one(s, p, q_table, weights, trace=True) for p in POLICIES} for s in (worst, best)},
+                   "training_seeds": [train_lo, train_hi - 1], "rolling_horizon": tuned,
+                   "setup": f"Python, {cfg.workers} worker processes; latency is wall time per daily decision"},
+        "policies": dict(LABELS),
+        "datasets": datasets,
+        "lifecycle": lifecycle,
         "eval_seconds": round(time.perf_counter() - t0, 1),
         "notes": [
-            "All policies see the same observation and the same feasible action menu each day.",
-            "Q-learning was trained on scenario seeds disjoint from the held-out evaluation seeds and frozen before evaluation.",
-            "Total cost uses the reward weights: $15 per job-day, network freight dollars (including donor "
-            "reorders), $0.25 per kit held per day, $15 per donor shortage job-day.",
+            "All policies see the same observation and the same feasible action menu each day, built by rrp.planning.feasibility.",
+            "Q-learning trained on synthetic seeds 1000 to 1399 and was frozen before evaluation. On the external dataset it is "
+            "evaluated without retraining.",
+            "The rolling-horizon lookahead was picked on training seeds and frozen. Its lookahead sees booked jobs and a forecast "
+            "from observed bookings, never unbooked jobs or disruptions that have not started.",
+            "Modeled operating cost: $15 per waiting job-day at Prairie Ridge, network freight dollars including donor reorders, "
+            "$0.25 per kit held per day, and $15 per donor shortage job-day. Opening stock spend is reported separately.",
+            "Only the mounting kit is simulated. Actuators are held ample so the experiment isolates the kit decision; "
+            "every policy gets the same treatment of parts outside that scope.",
         ],
     }
 

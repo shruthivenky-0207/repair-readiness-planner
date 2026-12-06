@@ -273,6 +273,10 @@ table.jobs td.waiting { color: var(--short); }
 
 @media (max-width: 1180px) {
   .view, .lab-body { grid-template-columns: 1fr; }
+  /* one column: the page scrolls as a whole so the stage keeps its full height */
+  .view { overflow-y: auto; grid-template-rows: max-content max-content; align-content: start; }
+  .view > .stage, .view > .dock { overflow: visible; }
+  .view > .dock { border-left: 0; border-top: 1px solid var(--line); }
   .stage { border-right: 0; }
   .lab-status { grid-template-columns: 1fr; }
   .status-cell { border-right: 0; border-bottom: 1px solid var(--line); }
@@ -294,3 +298,21 @@ table.options { font-size: 0.86rem; table-layout: fixed; }
 table.options th:first-child, table.options td:first-child { width: 31%; }
 table.options td:first-child { color: var(--ink-2); }
 table.options td .arith { white-space: normal; font-size: 0.78rem; }
+
+/* opening, replenishment, and benchmark revisions */
+.timeline.opening-controls { flex-direction: row; flex-wrap: wrap; gap: 14px; align-items: center; padding: 10px 16px; }
+.opening-controls select { margin-left: 4px; }
+.bin-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; width: 100%; max-width: 700px; }
+.bin-grid .btn.on { border-color: var(--ink); background: var(--ink); color: #fff; }
+.cmp td.changed { background: var(--late-bg); font-weight: 650; }
+.cmp td.best { background: var(--go-bg); font-weight: 700; }
+.cmp tr.selected td { background: var(--go-bg); }
+.replen-cmp td:not(:first-child), .lifecycle-matrix td:not(:first-child) { text-align: right; }
+.recommend p { margin: 0 0 8px; }
+.dock-tabs { align-self: flex-start; }
+.seg.wrap button { border-bottom: 1px solid var(--line); }
+.kv dd.hash { font-size: 0.72rem; word-break: break-all; font-weight: 500; }
+.kv dd a { color: inherit; }
+.kv.wide > div { grid-template-columns: 104px 1fr; }
+.kv.wide dd { font-weight: 500; }
+.dock > * { flex-shrink: 0; }

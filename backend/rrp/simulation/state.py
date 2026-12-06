@@ -9,7 +9,7 @@ conservation after every day.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from rrp.domain.models import Network, RepairJob, RouteMode
 
@@ -83,6 +83,27 @@ class SimState:
         self.route_disruptions: list[RouteDisruption] = []
         # jobs not yet booked: (booking day, job). Policies cannot see them before booking.
         self.future_jobs: list[tuple[int, RepairJob]] = []
+
+    def planning_copy(self, day: int, lookahead: int, forecast: list[tuple[int, RepairJob]]) -> "SimState":
+        """A copy holding only what a planner knows at the end of `day`.
+
+        Kept: stock, reservations, shipments in transit with their current ETAs, booked jobs, reserve
+        floors, and route conditions in force today (assumed to last through the lookahead).
+        Replaced: unbooked jobs become `forecast`. Dropped: disruptions that have not started.
+        """
+        c = SimState(self.network)
+        c.day = day
+        c.on_hand = defaultdict(int, self.on_hand)
+        c.reserved = defaultdict(int, self.reserved)
+        c.consumed = defaultdict(int, self.consumed)
+        c.shipments = [replace(s) for s in self.shipments if s.in_transit]
+        c.jobs = {k: replace(js, reservation=dict(js.reservation)) for k, js in self.jobs.items() if js.status != "completed"}
+        c.reserve_floor = defaultdict(int, self.reserve_floor)
+        c._ship_seq = self._ship_seq
+        c.route_disruptions = [RouteDisruption(d.route_id, d.start_day, day + lookahead + 1, d.extra_days, d.closed, applied=True)
+                               for d in self.route_disruptions if d.start_day <= day < d.end_day]
+        c.future_jobs = list(forecast)
+        return c
 
     # ---- route state ------------------------------------------------------
     def route_extra_delay(self, route_id: str, day: int) -> int:

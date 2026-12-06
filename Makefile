@@ -2,7 +2,7 @@
 API_PORT ?= 8000
 UI_PORT ?= 5173
 
-.PHONY: help setup seed dev api ui test typecheck build e2e check train benchmark clean-db
+.PHONY: help setup seed dev api ui test typecheck build e2e check train opening benchmark results import-external clean-db
 
 help:
 	@echo "make setup      Install pinned backend (uv, Python 3.12) and frontend (npm ci) dependencies"
@@ -11,8 +11,11 @@ help:
 	@echo "make test       Backend tests"
 	@echo "make check      Backend tests, frontend typecheck, production build"
 	@echo "make e2e        Browser walkthrough (starts both servers if they are not running)"
+	@echo "make import-external  Download and validate the public Car Parts dataset (needs network once)"
 	@echo "make train      Retrain the Q-learning policy (about 2 minutes)"
-	@echo "make benchmark  Re-evaluate saved policies on 300 held-out scenarios (about 10 seconds)"
+	@echo "make opening    ABC versus CP-SAT opening stock over 16 budget and lead time settings (about 8 minutes)"
+	@echo "make benchmark  Four operating policies on 300 held-out scenarios per dataset, plus the lifecycle matrix"
+	@echo "make results    import-external, train, opening, benchmark: regenerate every saved result"
 
 setup:
 	cd backend && uv sync --python 3.12 --frozen
@@ -51,8 +54,16 @@ e2e:
 train:
 	cd backend && uv run python -m rrp.cli train
 
+import-external:
+	cd backend && uv run python -m rrp.cli import-external
+
+opening:
+	cd backend && uv run python -m rrp.cli opening
+
 benchmark:
 	cd backend && uv run python -m rrp.cli benchmark
+
+results: import-external train opening benchmark
 
 clean-db:
 	rm -f backend/var/rrp.sqlite

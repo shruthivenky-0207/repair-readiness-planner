@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, useLatest } from "../api/client";
-import type { Envelope, Network, ReplenResult } from "../api/types";
+import type { Network, ReplenResult, ReplenishmentCompare } from "../api/types";
 import { money, pct } from "../lib/format";
 import type { CameraPreset, SceneModel } from "../scene/NetworkScene";
 import { Stage, useTimeline } from "../scene/Stage";
@@ -12,16 +12,19 @@ interface Inputs {
   part: string;
   demand_multiplier: number;
   lead_time_days: number;
-  policy: "fixed" | "adaptive";
 }
+type Pol = "fixed" | "adaptive";
+const POL_LABEL: Record<Pol, string> = { fixed: "Fixed min/max", adaptive: "Adaptive min/max" };
+const POL_COLOR: Record<Pol, string> = { fixed: "#8a6d3b", adaptive: "#2f7f8f" };
 
 export default function Replenishment({ net, reducedMotion }: { net: Network; reducedMotion: boolean }) {
-  const res = useLatest<Envelope<ReplenResult>>();
-  const [inputs, setInputs] = useState<Inputs>({ part: "KIT-DR", demand_multiplier: 1, lead_time_days: 3, policy: "adaptive" });
+  const res = useLatest<ReplenishmentCompare>();
+  const [inputs, setInputs] = useState<Inputs>({ part: "KIT-DR", demand_multiplier: 1, lead_time_days: 3 });
+  const [shown, setShown] = useState<Pol>("adaptive");
   const [selected, setSelected] = useState<string | null>(null);
   const [preset, setPreset] = useState<CameraPreset>("network");
   const [nonce, setNonce] = useState(0);
-  const r = res.data?.result ?? null;
+  const r: ReplenResult | null = res.data?.runs[shown] ?? null;
   const horizon = r ? r.inputs.horizon_days - 1 : 27;
   const tl = useTimeline(horizon, reducedMotion);
 
@@ -29,7 +32,7 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
     (next: Inputs) => {
       setInputs(next);
       const body = { location: "SC-PRR", ...next };
-      res.run(JSON.stringify(body), (s) => api.post<Envelope<ReplenResult>>("/api/replenishment", body, s));
+      res.run(JSON.stringify(body), (s) => api.post<ReplenishmentCompare>("/api/replenishment/compare", body, s));
     },
     [res],
   );
@@ -39,6 +42,9 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
   }, []);
 
   const day = tl.day;
+  const decOf = (x: ReplenResult | undefined) => (x ? x.decisions[Math.min(day, x.decisions.length - 1)] : null);
+  const dec = decOf(r ?? undefined);
+  const both = res.data ? ([["fixed", res.data.runs.fixed], ["adaptive", res.data.runs.adaptive]] as [Pol, ReplenResult][]) : [];
   const model: SceneModel | null = useMemo(() => {
     if (!r) return null;
     const row = r.series[Math.min(day, r.series.length - 1)];
@@ -54,28 +60,28 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
       disruptedRoutes: delayed ? r.shipments.map((s) => s.route) : [],
       activeRoutes: r.shipments.filter((s) => s.dispatch <= day && day < s.eta).map((s) => s.route),
       focus: r.location,
+      highlight: dec && dec.qty > 0 ? [r.location, ...(dec.source ? [dec.source] : [])] : [r.location],
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [r, day, net]);
 
-  const dec = r ? r.decisions[Math.min(day, r.decisions.length - 1)] : null;
-
   return (
-    <div className="view">
+    <div className="view" data-testid={res.data && !res.loading ? "replenishment-ready" : "replenishment-loading"}>
       <section className="stage" aria-label="Replenishment">
         <div className="stage-head">
           <div className="title">
-            <h2>Replenishment at Prairie Ridge</h2>
-            <span className="muted small">Daily min/max review with a synthetic job stream. Shipments from Trinity DC replay in 3D.</span>
+            <h2>Replenishment at Prairie Ridge: fixed or adaptive min/max</h2>
+            <span className="muted small">Both policies face the same synthetic job stream and lead time. The 3D view replays one of them.</span>
           </div>
           <label className="small">Part{" "}
             <select value={inputs.part} onChange={(e) => runReplen({ ...inputs, part: e.target.value })} data-testid="replen-part">
               {net.parts.map((p) => <option key={p.id} value={p.id}>{p.id} {p.name}</option>)}
             </select>
           </label>
-          <div className="seg" role="group" aria-label="Policy">
+          <div className="seg" role="group" aria-label="Policy shown in 3D">
             {(["fixed", "adaptive"] as const).map((p) => (
-              <button key={p} aria-pressed={inputs.policy === p} onClick={() => runReplen({ ...inputs, policy: p })} data-testid={`policy-${p}`}>
-                {p === "fixed" ? "Fixed min/max" : "Adaptive min/max"}
+              <button key={p} aria-pressed={shown === p} onClick={() => setShown(p)} data-testid={`policy-${p}`}>
+                {POL_LABEL[p]}
               </button>
             ))}
           </div>
@@ -83,7 +89,7 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
         {res.loading && <div className="loading-bar" />}
         <Stage model={model} t={tl.t} selected={selected} onSelect={setSelected} reducedMotion={reducedMotion}
           preset={preset} setPreset={setPreset} presetNonce={nonce} bumpNonce={() => setNonce((n) => n + 1)}
-          presets={["network", "focus", "dc"]} runId={res.data?.run.run_id}
+          presets={["network", "focus", "dc"]} runId={res.key ?? undefined}
           legend={<div className="legend">
             <span><i style={{ background: STATE_COLORS.stock }} />Replenishment in transit</span>
             <span><i style={{ background: STATE_COLORS.delay }} />Slower than quoted lead time</span>
@@ -103,63 +109,74 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
             <input type="range" min={1} max={10} step={1} value={inputs.lead_time_days} data-testid="replen-lead"
               onChange={(e) => setInputs({ ...inputs, lead_time_days: Number(e.target.value) })} />
           </label>
-          <button className="btn primary" onClick={() => runReplen(inputs)} data-testid="replen-run">Rerun recommendation</button>
+          <button className="btn primary" onClick={() => runReplen(inputs)} data-testid="replen-run">Rerun both policies</button>
         </div>
       </section>
       <aside className="dock">
         {res.error && <div className="error-box" role="alert"><span>{res.error}</span><button className="btn" onClick={res.retry}>Retry</button></div>}
         {r && res.data && dec && (
           <>
-            <div className="runline">{res.data.run.run_id}, {r.policy} policy, {r.part}, demand x{r.inputs.demand_multiplier}, lead {r.inputs.lead_time_days} days, seed {r.inputs.seed}.</div>
+            <div className="runline">{r.part}, demand x{r.inputs.demand_multiplier}, lead {r.inputs.lead_time_days} days (quoted {r.inputs.quoted_lead_days}), seed {r.inputs.seed}. Showing day {dec.day}.</div>
             <section className="block" data-testid="replen-decision">
-              <header><h3>Decision on day {dec.day}</h3>{dec.qty > 0 ? <span className="badge go">order {dec.qty}</span> : <span className="badge delay">no order</span>}</header>
-              <div className="capacity">
-                <span>Unreserved on hand</span><span className="num">{dec.position.unreserved_on_hand}</span>
-                <span>Inbound in transit</span><span className="num">+ {dec.position.inbound}</span>
-                <span>Backorders (due jobs without a kit)</span><span className="num">- {dec.position.backorder}</span>
-                <span className="total">Inventory position</span><span className="total num">{dec.position.position}</span>
-              </div>
-              <p className="small muted">{dec.position.reserved} units already reserved for jobs are left out of both on-hand and backorders.</p>
-              <p className="small">min {dec.params.min}, max {dec.params.max} from mu {dec.params.mu}/day, sigma {dec.params.sigma}, lead {dec.params.lead_days} days, z {dec.params.z}, pack {dec.params.pack}.</p>
-              <div className="note go" data-testid="replen-reason">{dec.reason}</div>
-              {dec.qty > 0 && <p className="small">Source {dec.source}, freight {money(dec.freight)}, DC has {dec.dc_available} available.</p>}
-              {dec.jobs_at_risk.length > 0 ? (
+              <header><h3>Day {dec.day}: what each policy sees and orders</h3></header>
+              <table className="cmp replen-cmp">
+                <thead><tr><th />{both.map(([k]) => <th key={k}><i className="sw" style={{ background: POL_COLOR[k] }} />{POL_LABEL[k]}</th>)}</tr></thead>
+                <tbody>
+                  {([
+                    ["Unreserved on hand", (x) => x.position.unreserved_on_hand],
+                    ["Inbound in transit", (x) => x.position.inbound],
+                    ["Committed to due jobs (backorders)", (x) => x.position.backorder],
+                    ["Inventory position", (x) => x.position.position],
+                    ["min / max", (x) => `${x.params.min} / ${x.params.max}`],
+                    ["Forecast jobs per day", (x) => x.params.mu],
+                    ["Lead time used", (x) => `${x.params.lead_days} days`],
+                    ["Order, rounded to packs of " + dec.params.pack, (x) => (x.qty > 0 ? x.qty : "none")],
+                    ["Source and ETA", (x) => (x.qty > 0 ? `${x.source}, day ${x.eta_day}` : "")],
+                    ["Jobs at risk before next receipt", (x) => x.jobs_at_risk.length],
+                  ] as [string, (x: NonNullable<typeof dec>) => string | number][]).map(([label, f]) => (
+                    <tr key={label}><td>{label}</td>{both.map(([k, run]) => {
+                      const v = f(decOf(run)!);
+                      const o = f(decOf(both.find(([kk]) => kk !== k)![1])!);
+                      return <td key={k} className={v !== o ? "changed" : ""}>{v}</td>;
+                    })}</tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="small muted">Inventory position = unreserved on hand + inbound - backorders. {dec.position.reserved} units already reserved for jobs are left out of both sides.</p>
+              <div className="note go" data-testid="replen-reason"><b>{POL_LABEL[shown]}:</b> {dec.reason}</div>
+              {dec.jobs_at_risk.length > 0 && (
                 <div className="note warn" data-testid="at-risk">
                   {dec.jobs_at_risk.length} scheduled job{dec.jobs_at_risk.length > 1 ? "s" : ""} at risk before the next feasible receipt (day {dec.eta_day}):{" "}
                   {dec.jobs_at_risk.map((j) => `${j.job_id} on day ${j.requested_day}`).join(", ")}.
                 </div>
-              ) : <p className="small muted">No scheduled jobs at risk before the next feasible receipt.</p>}
+              )}
             </section>
             <section className="block">
-              <header><h3>Inventory timeline</h3></header>
+              <header><h3>Kits on hand, both policies</h3></header>
               <LineChart
                 x={r.series.map((s) => s.day)}
                 cursor={tl.t}
                 series={[
-                  { label: "max", color: "#2e7d4f", values: r.series.map((s) => s.max), step: true, dashed: true, width: 1.5 },
-                  { label: "min", color: "#b23a48", values: r.series.map((s) => s.min), step: true, dashed: true, width: 1.5 },
-                  { label: "position", color: "#66747e", values: r.series.map((s) => s.position_before_order), step: true },
-                  { label: "on hand", color: "#1c2730", values: r.series.map((s) => s.unreserved + s.reserved), step: true, width: 2.5 },
+                  ...both.map(([k, run]) => ({ label: `${POL_LABEL[k]} min`, color: POL_COLOR[k], values: run.series.map((s) => s.min), step: true, dashed: true, width: 1.2 })),
+                  ...both.map(([k, run]) => ({ label: `${POL_LABEL[k]} on hand`, color: POL_COLOR[k], values: run.series.map((s) => s.unreserved + s.reserved), step: true, width: 2.5 })),
                 ]}
-                bars={{ values: r.series.map((s) => s.waiting_jobs), color: "#b23a48", label: "waiting jobs" }}
-                markers={[
-                  ...r.series.filter((s) => s.order_qty > 0).map((s) => ({ x: s.day, y: s.position_before_order, color: "#2f7f8f", label: `Order ${s.order_qty}`, shape: "up" as const })),
-                  ...r.series.filter((s) => s.receipt_qty > 0).map((s) => ({ x: s.day, y: s.unreserved + s.reserved, color: "#c2861a", label: `Receipt ${s.receipt_qty}`, shape: "down" as const })),
-                ]}
+                bars={{ values: r.series.map((s) => s.waiting_jobs), color: "#b23a48", label: `waiting jobs, ${POL_LABEL[shown].toLowerCase()}` }}
+                markers={both.flatMap(([k, run]) => run.series.filter((s) => s.order_qty > 0).map((s) => ({ x: s.day, y: s.position_before_order, color: POL_COLOR[k], label: `${POL_LABEL[k]} orders ${s.order_qty}`, shape: "up" as const })))}
               />
-              <p className="small muted">Up triangles: orders placed. Down triangles: receipts. Bars: jobs waiting past their requested day.</p>
+              <p className="small muted">Solid: kits on hand. Dashed: each policy's min. Triangles: orders placed.</p>
             </section>
             <section className="block">
-              <header><h3>Run results over {r.inputs.horizon_days} days</h3></header>
-              <table className="cmp">
+              <header><h3>Results over {r.inputs.horizon_days} days</h3></header>
+              <table className="cmp" data-testid="replen-results">
+                <thead><tr><th />{both.map(([k]) => <th key={k}>{POL_LABEL[k]}</th>)}</tr></thead>
                 <tbody>
-                  <tr><td>Jobs needing {r.part}</td><td>{r.metrics.jobs}</td></tr>
-                  <tr><td>Job-days waiting for parts</td><td data-testid="replen-jobdays">{r.metrics.job_days_waiting}</td></tr>
-                  <tr><td>On-time parts-ready</td><td>{pct(r.metrics.parts_ready_rate)}</td></tr>
-                  <tr><td>Orders placed</td><td>{r.metrics.orders}</td></tr>
-                  <tr><td>Freight</td><td>{money(r.metrics.freight)}</td></tr>
-                  <tr><td>Average on-hand value</td><td>{money(r.metrics.avg_on_hand_value)}</td></tr>
-                  <tr><td>Unresolved backlog at end</td><td>{r.metrics.unresolved_backlog}</td></tr>
+                  <tr><td>Jobs needing {r.part}</td>{both.map(([k, x]) => <td key={k}>{x.metrics.jobs}</td>)}</tr>
+                  <tr><td>Job-days waiting for parts</td>{both.map(([k, x]) => <td key={k} data-testid={k === shown ? "replen-jobdays" : undefined}>{x.metrics.job_days_waiting}</td>)}</tr>
+                  <tr><td>On-time parts-ready</td>{both.map(([k, x]) => <td key={k}>{pct(x.metrics.parts_ready_rate)}</td>)}</tr>
+                  <tr><td>Orders placed</td>{both.map(([k, x]) => <td key={k}>{x.metrics.orders}</td>)}</tr>
+                  <tr><td>Freight</td>{both.map(([k, x]) => <td key={k}>{money(x.metrics.freight)}</td>)}</tr>
+                  <tr><td>Average on-hand value</td>{both.map(([k, x]) => <td key={k}>{money(x.metrics.avg_on_hand_value)}</td>)}</tr>
+                  <tr><td>Unresolved backlog at end</td>{both.map(([k, x]) => <td key={k}>{x.metrics.unresolved_backlog}</td>)}</tr>
                 </tbody>
               </table>
             </section>

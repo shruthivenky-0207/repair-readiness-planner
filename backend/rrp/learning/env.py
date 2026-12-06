@@ -48,23 +48,44 @@ class ScenarioSpec:
     donor_change: tuple[int, int] | None = None  # day, extra donor jobs booked that day
     start_kits: int = 4
     donor_kits: int = 8
+    dataset: str = "synthetic"
+    series: str | None = None       # external dataset series name
+    start_month: int | None = None  # external dataset month index of day 0
+    profile: list[float] | None = None  # external: daily demand multiplier, from the scaled monthly series
 
     @property
     def conditions(self) -> list[str]:
         out = []
         if self.route_delay:
             out.append("route delay")
-        if self.spike:
+        if self.spike or (self.profile and max(self.profile) >= 2.0):
             out.append("demand spike")
         if self.donor_change:
             out.append("donor change")
         return out or ["no disruption"]
 
     def as_dict(self) -> dict:
-        return {**asdict(self), "conditions": self.conditions}
+        d = {**asdict(self), "conditions": self.conditions}
+        if self.profile:
+            d["profile_monthly"] = [round(self.profile[i], 3) for i in range(0, len(self.profile), 30)]
+            d.pop("profile")
+        return d
+
+    def demand_multiplier(self, day: int) -> float:
+        if self.profile is not None:
+            return self.profile[day]
+        return self.spike[2] if self.spike and self.spike[0] <= day < self.spike[1] else 1.0
 
 
-def make_spec(seed: int) -> ScenarioSpec:
+HELD_OUT_SEED_START = 50_000
+DATASETS = ("synthetic", "external")
+
+
+def make_spec(seed: int, dataset: str = "synthetic") -> ScenarioSpec:
+    """One scenario per seed. Disruptions use the same generator for both datasets. The synthetic
+    dataset adds demand spikes; the external dataset takes its demand level month by month from a
+    scaled car parts sales series: training seeds draw months from the training period, held-out
+    seeds from the held-out period."""
     rng = np.random.default_rng(seed)
     est = estimate_repair_demand()
     # the new center ramps up: door demand 1.6x the opening estimate
@@ -78,7 +99,20 @@ def make_spec(seed: int) -> ScenarioSpec:
         route = (s, s + int(rng.integers(6, 15)), int(rng.integers(4, 10)))
     if rng.random() < 0.4:
         donor = (int(rng.integers(3, 50)), int(rng.integers(2, 5)))
-    return ScenarioSpec(seed=seed, focus_rate=round(focus_rate, 4), spike=spike, route_delay=route, donor_change=donor)
+    if dataset == "synthetic":
+        return ScenarioSpec(seed=seed, focus_rate=round(focus_rate, 4), spike=spike, route_delay=route, donor_change=donor)
+    if dataset != "external":
+        raise ValueError(f"unknown dataset {dataset}")
+    from rrp.data.external import load_patterns
+
+    pat = load_patterns()
+    ser = pat["series"][int(rng.integers(0, len(pat["series"])))]
+    months_per_episode = -(-HORIZON // 30)
+    lo, hi = pat["split"]["held_out_months"] if seed >= HELD_OUT_SEED_START else pat["split"]["train_months"]
+    start = int(rng.integers(lo - 1, hi - months_per_episode + 1))  # zero-based month index
+    profile = [ser["values"][start + d // 30] / ser["train_mean"] for d in range(HORIZON)]
+    return ScenarioSpec(seed=seed, focus_rate=round(focus_rate, 4), route_delay=route, donor_change=donor,
+                        dataset="external", series=ser["name"], start_month=start, profile=profile)
 
 
 def build_episode(spec: ScenarioSpec) -> SimState:
@@ -96,7 +130,7 @@ def build_episode(spec: ScenarioSpec) -> SimState:
     rng = np.random.default_rng(spec.seed + 7919)
     n = 0
     for day in range(spec.horizon):
-        mult = spec.spike[2] if spec.spike and spec.spike[0] <= day < spec.spike[1] else 1.0
+        mult = spec.demand_multiplier(day)
         for _ in range(int(rng.poisson(spec.focus_rate * mult))):
             n += 1
             g = "V-SED" if rng.random() < 0.55 else "V-XOV"
@@ -141,7 +175,9 @@ def observe(st: SimState, day: int, spec: ScenarioSpec) -> Observation:
     overdue = sum(1 for js in st.jobs.values()
                   if js.job.location == FOCUS and js.status == "open" and day > js.job.requested_day)
     nxt = min((s.eta_day for s in inbound), default=None)
-    spike_on = bool(spec.spike and spec.spike[0] <= day < spec.spike[1])
+    # demand regime is read from observed bookings, never from the scenario generator
+    last7 = sum(1 for js in st.jobs.values() if js.job.location == FOCUS and day - 7 < js.job.requested_day <= day)
+    spike_on = last7 >= max(3, 1.8 * 7 * spec.focus_rate)
     recent = [0] * 14
     for js in st.jobs.values():
         r = js.job.requested_day

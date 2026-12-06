@@ -1,6 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { api, useLatest } from "../api/client";
-import type { DemandResponse, Envelope, Network, OpeningResult } from "../api/types";
+import type { DemandResponse, Network, NetPlan, OpeningComparison, OpeningGrid } from "../api/types";
 import { money, num, pct } from "../lib/format";
 import { webglAvailable } from "../scene/Stage";
 import type { Bin } from "../scene/FacilityScene";
@@ -8,90 +8,109 @@ import { LineChart } from "../components/Charts";
 
 const FacilityScene = lazy(() => import("../scene/FacilityScene"));
 
-type PlanKey = "cpsat" | "baseline";
+type PlanKey = "abc" | "cpsat";
+const PLAN_LABEL: Record<PlanKey, string> = { abc: "ABC rule", cpsat: "CP-SAT" };
+const SITE_LABEL: Record<string, string> = { "SC-PRR": "Prairie Ridge", "SC-BRZ": "Brazos Bend", "DC-TRN": "Trinity DC pool" };
+const SOURCE_LABEL: Record<string, string> = { local: "local stock", pool: "DC pool", mixed: "local and pool", uncovered: "no complete kit" };
+const FOCUS_PART = "KIT-DR";
+
+const units = (plan: NetPlan | undefined, site: string, part: string) => plan?.units[site]?.[part] ?? 0;
+const pp = (v: number) => `${v > 0 ? "+" : v < 0 ? "-" : ""}${Math.abs(v).toFixed(1)} pp`;
 
 export default function OpeningStock({ net }: { net: Network; reducedMotion: boolean }) {
-  const res = useLatest<Envelope<OpeningResult>>();
+  const grid = useLatest<OpeningGrid>();
+  const live = useLatest<OpeningComparison>();
   const demand = useLatest<DemandResponse>();
-  const [budget, setBudget] = useState(11000);
-  const [mix, setMix] = useState<Record<string, number>>({ "V-SED": 1, "V-XOV": 1, "V-TRK": 1 });
+  const [budget, setBudget] = useState<number | null>(null);
+  const [lead, setLead] = useState<number | null>(null);
+  const [target, setTarget] = useState<string>("");
+  const [useLive, setUseLive] = useState(false);
   const [show, setShow] = useState<PlanKey>("cpsat");
-  const [picked, setPicked] = useState<string | null>(null);
-  const [pickedRt, setPickedRt] = useState<string | null>(null);
-
-  const optimize = useCallback(
-    (b: number, m: Record<string, number>) => {
-      const body = { budget: b, vehicle_mix: m };
-      res.run(JSON.stringify(body), (s) => api.post<Envelope<OpeningResult>>("/api/opening-stock", body, s));
-    },
-    [res],
-  );
+  const [site, setSite] = useState("SC-PRR");
+  const [picked, setPicked] = useState<string>(FOCUS_PART);
 
   useEffect(() => {
-    optimize(budget, mix);
+    grid.run("grid", (s) => api.get<OpeningGrid>("/api/opening/grid", s));
     demand.run("demand", (s) => api.get<DemandResponse>("/api/demand", s));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const r = res.data?.result ?? null;
-  const plan = r?.plans[show];
-  const other = r?.plans[show === "cpsat" ? "baseline" : "cpsat"];
-
-  const supports = useMemo(() => {
-    const m: Record<string, string[]> = {};
-    for (const rt of net.repair_types) for (const s of rt.slots) for (const alts of Object.values(s.compatible)) for (const p of alts) (m[p] ??= []).includes(rt.id) || m[p].push(rt.id);
-    return m;
-  }, [net]);
-
-  const focusRts = pickedRt ? [pickedRt] : picked ? supports[picked] ?? [] : [];
-  const bins: Bin[] = useMemo(() => {
-    if (!plan || !other) return [];
-    const focusParts = new Set<string>();
-    const missing = new Set<string>();
-    for (const rtId of focusRts) {
-      const rt = net.repair_types.find((x) => x.id === rtId)!;
-      for (const s of rt.slots) {
-        const alts = [...new Set(Object.values(s.compatible).flat())];
-        alts.forEach((p) => focusParts.add(p));
-        if (alts.every((p) => (plan.units[p] ?? 0) < s.qty)) alts.forEach((p) => missing.add(p));
-      }
+  const g = grid.data;
+  useEffect(() => {
+    if (g && budget === null) {
+      const [b, l] = g.default_key.split("|").map(Number);
+      setBudget(b);
+      setLead(l);
     }
-    return net.parts.map((p) => ({
-      part: p,
-      units: plan.units[p.id] ?? 0,
-      compareUnits: other.units[p.id] ?? 0,
-      state: missing.has(p.id) ? "missing" : focusRts.length === 0 ? "normal" : focusParts.has(p.id) ? "highlight" : "dim",
-    }));
-  }, [plan, other, focusRts, net]);
+  }, [g, budget]);
 
-  const missingList = useMemo(() => bins.filter((b) => b.state === "missing").map((b) => b.part.id), [bins]);
-  const rtName = (id: string) => net.repair_types.find((x) => x.id === id)?.name ?? id;
+  const key = budget !== null && lead !== null ? `${budget}|${lead}` : null;
+  const fromGrid = g && key ? g.entries[key] ?? null : null;
+  const liveKey = `${budget}|${lead}|${target}`;
+  const r: OpeningComparison | null = useLive && live.data && live.key === liveKey ? live.data : fromGrid;
+  const isLive = r !== null && r === live.data;
+
+  const solveLive = () => {
+    const body = { budget, warehouse_lead_days: lead, critical_target: target ? Number(target) : null };
+    setUseLive(true);
+    live.run(liveKey, (s) => api.post<OpeningComparison>("/api/opening/solve", body, s));
+  };
+  const pickSetting = (b: number, l: number) => {
+    setBudget(b);
+    setLead(l);
+    setUseLive(false);
+  };
+
+  const plan = r?.plans[show];
+  const other = r?.plans[show === "cpsat" ? "abc" : "cpsat"];
+  const shownPlan = plan && !plan.infeasible ? plan : undefined;
+  const otherPlan = other && !other.infeasible ? other : undefined;
+
+  const bins: Bin[] = useMemo(() => {
+    if (!r) return [];
+    return net.parts.map((p) => {
+      const u = units(shownPlan, site, p.id);
+      const cu = units(otherPlan, site, p.id);
+      return { part: p, units: u, compareUnits: cu, state: p.id === picked ? "highlight" : u === 0 && cu === 0 ? "dim" : "normal" };
+    });
+  }, [r, shownPlan, otherPlan, site, picked, net]);
+
+  const d = r?.difference_cpsat_minus_abc_pp ?? null;
+  const ready = !!r && !(useLive && live.loading);
+  const part = net.parts.find((p) => p.id === picked);
+  const supports = net.repair_types.filter((rt) => rt.slots.some((s) => Object.values(s.compatible).some((alts) => alts.includes(picked))));
 
   return (
-    <div className="view">
+    <div className="view" data-testid={ready ? "opening-ready" : "opening-loading"}>
       <section className="stage" aria-label="Opening Stock">
         <div className="stage-head">
           <div className="title">
-            <h2>Opening Stock for Prairie Ridge</h2>
-            <span className="muted small">First 28 days. CP-SAT chooses packs per part so complete kits match repair demand.</span>
+            <h2>Opening stock: ABC rule or CP-SAT</h2>
+            <span className="muted small">Same budget, storage, supply, packs, and parts. Two new centers can share a pool at Trinity DC.</span>
           </div>
           <div className="seg" role="group" aria-label="Plan shown in 3D">
-            <button aria-pressed={show === "cpsat"} onClick={() => setShow("cpsat")} data-testid="show-cpsat">CP-SAT plan</button>
-            <button aria-pressed={show === "baseline"} onClick={() => setShow("baseline")} data-testid="show-baseline">Part-by-part baseline</button>
+            {(["abc", "cpsat"] as const).map((k) => (
+              <button key={k} aria-pressed={show === k} onClick={() => setShow(k)} data-testid={`show-${k}`}>{PLAN_LABEL[k]}</button>
+            ))}
+          </div>
+          <div className="seg" role="group" aria-label="Site shown in 3D">
+            {(r?.sites ?? ["SC-PRR", "SC-BRZ", "DC-TRN"]).map((s) => (
+              <button key={s} aria-pressed={site === s} onClick={() => setSite(s)} data-testid={`site-${s}`}>{SITE_LABEL[s] ?? s}</button>
+            ))}
           </div>
         </div>
-        {res.loading && <div className="loading-bar" />}
+        {(grid.loading || live.loading) && <div className="loading-bar" />}
         <div className="scene-wrap" data-testid="facility-scene">
           {bins.length > 0 && (webglAvailable ? (
             <Suspense fallback={<div className="empty">Loading 3D view</div>}>
-              <FacilityScene bins={bins} selected={picked} onPick={(id) => { setPicked(id || null); setPickedRt(null); }} />
+              <FacilityScene bins={bins} selected={picked} onPick={(id) => id && setPicked(id)} />
             </Suspense>
           ) : (
             <div className="empty" data-testid="webgl-fallback">
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 8, width: "100%", maxWidth: 700 }}>
+              <div className="bin-grid">
                 {bins.map((b) => (
-                  <button key={b.part.id} className="btn" onClick={() => setPicked(b.part.id)}
-                    style={{ borderColor: b.state === "missing" ? "var(--short)" : b.state === "highlight" ? "var(--go)" : undefined, opacity: b.state === "dim" ? 0.5 : 1 }}>
+                  <button key={b.part.id} className={`btn${b.state === "highlight" ? " on" : ""}`} onClick={() => setPicked(b.part.id)}
+                    style={{ opacity: b.state === "dim" ? 0.5 : 1 }}>
                     {b.part.id} {b.units}
                   </button>
                 ))}
@@ -99,116 +118,118 @@ export default function OpeningStock({ net }: { net: Network; reducedMotion: boo
             </div>
           ))}
           <div className="legend">
-            <span><i style={{ background: "#4f7cac" }} />Solid bin: {show === "cpsat" ? "CP-SAT" : "baseline"} units</span>
-            <span><i style={{ background: "transparent", border: "1px solid #1c2730" }} />Wire frame: {show === "cpsat" ? "baseline" : "CP-SAT"} units</span>
-            <span><i style={{ background: "#b23a48" }} />Missing kit component</span>
+            <span><i style={{ background: "#4f7cac" }} />Solid bin: {PLAN_LABEL[show]} units at {SITE_LABEL[site]}</span>
+            <span><i style={{ background: "transparent", border: "1px solid #1c2730" }} />Wire frame: {PLAN_LABEL[show === "cpsat" ? "abc" : "cpsat"]}</span>
           </div>
         </div>
-        <div className="timeline" style={{ gridTemplateColumns: "auto 1fr auto auto", alignItems: "start" }}>
-          <label className="small" style={{ display: "grid", gap: 2 }}>
-            Budget <b data-testid="budget-value">{money(budget)}</b>
-            <input type="range" min={4000} max={20000} step={500} value={budget} onChange={(e) => setBudget(Number(e.target.value))} aria-label="Opening budget" data-testid="budget-slider" />
+        <div className="timeline opening-controls">
+          <label className="small">Budget{" "}
+            <select value={budget ?? ""} onChange={(e) => pickSetting(Number(e.target.value), lead ?? 3)} data-testid="opening-budget">
+              {(g?.budgets ?? []).map((b) => <option key={b} value={b}>{money(b)}</option>)}
+            </select>
           </label>
-          <div style={{ display: "flex", gap: 12 }}>
-            {net.vehicle_groups.map((g) => (
-              <label key={g.id} className="small" style={{ display: "grid", gap: 2 }}>
-                {g.name} x{mix[g.id].toFixed(2)}
-                <input type="range" min={0} max={2} step={0.25} value={mix[g.id]} aria-label={`${g.name} population multiplier`}
-                  onChange={(e) => setMix({ ...mix, [g.id]: Number(e.target.value) })} />
-              </label>
-            ))}
-          </div>
-          <button className="btn primary" onClick={() => optimize(budget, mix)} data-testid="optimize">Optimize</button>
-          {res.data && <span className="runline">{res.data.run.run_id}</span>}
-        </div>
-        <div className="events" style={{ maxHeight: 130 }}>
-          <p className="small" style={{ marginBottom: 6 }}>Select a bin to see the repairs it supports, or pick a repair type:</p>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {net.repair_types.map((rt) => (
-              <button key={rt.id} className="btn small" aria-pressed={pickedRt === rt.id} data-testid={`rt-${rt.id}`}
-                onClick={() => { setPickedRt(pickedRt === rt.id ? null : rt.id); setPicked(null); }}>
-                {rt.name}
-              </button>
-            ))}
-          </div>
+          <label className="small">DC to center lead time{" "}
+            <select value={lead ?? ""} onChange={(e) => pickSetting(budget ?? 18000, Number(e.target.value))} data-testid="opening-lead">
+              {(g?.leads ?? []).map((l) => <option key={l} value={l}>{l} {l === 1 ? "day" : "days"}</option>)}
+            </select>
+          </label>
+          <label className="small">Minimum critical coverage{" "}
+            <select value={target} onChange={(e) => setTarget(e.target.value)} data-testid="opening-target">
+              <option value="">none</option>
+              {[0.7, 0.8, 0.9, 0.95].map((t) => <option key={t} value={t}>{pct(t)}</option>)}
+            </select>
+          </label>
+          <button className="btn" onClick={solveLive} disabled={budget === null} data-testid="opening-solve">Solve live (about 30 s)</button>
+          <span className="runline">{isLive ? "Live solve" : "Precomputed"}{r ? `, fit on ${r.config.fit_samples} samples, scored on ${r.config.eval_samples}` : ""}</span>
         </div>
       </section>
       <aside className="dock">
-        {res.error && <div className="error-box" role="alert"><span>{res.error}</span><button className="btn" onClick={res.retry}>Retry</button></div>}
-        {(picked || pickedRt) && plan && (
+        {grid.error && <div className="error-box" role="alert"><span>{grid.error}</span><button className="btn" onClick={grid.retry}>Retry</button></div>}
+        {live.error && useLive && <div className="error-box" role="alert"><span>{live.error}</span><button className="btn" onClick={live.retry}>Retry</button></div>}
+        {r && part && (
           <section className="block" data-testid="pick-detail">
-            <header><h3>{picked ? `${picked}: ${net.parts.find((p) => p.id === picked)?.name}` : rtName(pickedRt!)}</h3></header>
-            {picked && <p className="small">Supports {focusRts.map(rtName).join(", ")}. {show === "cpsat" ? "CP-SAT" : "Baseline"} stocks {plan.units[picked] ?? 0} units.</p>}
-            {focusRts.map((id) => (
-              <p className="small" key={id}>{rtName(id)}: up to <b>{plan.max_complete_kits[id]}</b> complete kits from this stock. Coverage on held-out demand {pct(plan.evaluation.by_repair_type[id] ?? 0)}.</p>
-            ))}
-            {missingList.length > 0
-              ? <div className="note warn" data-testid="missing-components">Missing kit component: {missingList.join(", ")} has no stock, so these repairs cannot start.</div>
-              : <div className="note go">Every kit line for these repairs has stock.</div>}
+            <header><h3>{part.id}: {part.name}</h3><span className="small muted">{money(part.unit_cost)}, pack of {part.pack_size}</span></header>
+            <table className="cmp">
+              <thead><tr><th>Site</th><th>ABC rule</th><th>CP-SAT</th></tr></thead>
+              <tbody>
+                {r.sites.map((s) => (
+                  <tr key={s} className={s === site ? "selected" : ""}><td>{SITE_LABEL[s] ?? s}</td>
+                    <td>{units(r.plans.abc, s, picked)}</td><td>{units(r.plans.cpsat, s, picked)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="small">Used by {supports.map((rt) => rt.name).join(", ") || "no repair type"}.</p>
+            {picked === FOCUS_PART && <KitJobs r={r} />}
           </section>
         )}
         {r && (
-          <>
-            <section className="block">
-              <header><h3>Plan comparison on {r.inputs.eval_samples} held-out demand samples</h3></header>
-              <table className="cmp" data-testid="opening-table">
-                <thead><tr><th>Measure</th><th>CP-SAT</th><th>Part-by-part</th></tr></thead>
-                <tbody>
-                  <tr><td>Actual spend</td><td data-testid="spend-cpsat">{money(r.plans.cpsat.spend)}</td><td data-testid="spend-baseline">{money(r.plans.baseline.spend)}</td></tr>
-                  <tr><td>Budget cap</td><td colSpan={2}>{money(r.inputs.budget)}</td></tr>
-                  <tr><td>Storage used of {r.inputs.storage_capacity}</td><td>{num(r.plans.cpsat.storage_used, 1)}</td><td>{num(r.plans.baseline.storage_used, 1)}</td></tr>
-                  <tr><td>Weighted repair coverage</td><td data-testid="cov-cpsat"><b>{pct(r.plans.cpsat.evaluation.weighted_coverage, 1)}</b></td><td data-testid="cov-baseline"><b>{pct(r.plans.baseline.evaluation.weighted_coverage, 1)}</b></td></tr>
-                  <tr><td>Coverage, worst 10% of samples</td><td>{pct(r.plans.cpsat.evaluation.weighted_coverage_p10, 1)}</td><td>{pct(r.plans.baseline.evaluation.weighted_coverage_p10, 1)}</td></tr>
-                  <tr><td>Jobs with complete kits (mean)</td><td>{num(r.plans.cpsat.evaluation.jobs_covered_mean, 1)} of {num(r.plans.cpsat.evaluation.jobs_demanded_mean, 1)}</td><td>{num(r.plans.baseline.evaluation.jobs_covered_mean, 1)}</td></tr>
-                  <tr><td>Stock that cannot form a kit</td><td>{money(r.plans.cpsat.unpaired_stock_value)}</td><td>{money(r.plans.baseline.unpaired_stock_value)}</td></tr>
-                </tbody>
-              </table>
-              <p className="small muted">Solver: {r.plans.cpsat.status}, {r.plans.cpsat.solve_seconds}s. Fit on {r.inputs.fit_samples} samples (seed {r.inputs.seed}), scored on seed {r.inputs.eval_seed}. Supply limits binding: {r.plans.cpsat.supply_binding_parts.join(", ") || "none"}.</p>
-            </section>
-            <section className="block">
-              <header><h3>Coverage by repair type</h3></header>
-              <table className="cmp">
-                <thead><tr><th>Repair</th><th>Demand / 28d</th><th>CP-SAT</th><th>Baseline</th></tr></thead>
-                <tbody>
-                  {net.repair_types.map((rt) => (
-                    <tr key={rt.id}><td>{rt.name}</td><td>{num(r.demand.jobs_per_horizon[rt.id], 1)}</td>
-                      <td>{pct(r.plans.cpsat.evaluation.by_repair_type[rt.id] ?? 0)}</td><td>{pct(r.plans.baseline.evaluation.by_repair_type[rt.id] ?? 0)}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
-            <section className="block">
-              <header><h3>Units by part</h3></header>
-              <table className="cmp">
-                <thead><tr><th>Part</th><th>Cost</th><th>Pack</th><th>CP-SAT</th><th>Baseline</th></tr></thead>
-                <tbody>
-                  {net.parts.map((p) => (
-                    <tr key={p.id} className={picked === p.id ? "selected" : ""} onClick={() => setPicked(p.id)} style={{ cursor: "pointer" }}>
-                      <td>{p.id}</td><td>{money(p.unit_cost)}</td><td>{p.pack_size}</td><td>{r.plans.cpsat.units[p.id]}</td><td>{r.plans.baseline.units[p.id]}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
-            <section className="block" data-testid="pooling">
-              <header><h3>Stock locally or pool at the DC</h3></header>
-              <p className="small muted">{r.pooling.assumptions.rule as string}</p>
-              <table className="cmp">
-                <thead><tr><th>Part</th><th>Uses / wk</th><th>Local $/wk</th><th>Pooled $/wk</th><th>Decision</th></tr></thead>
-                <tbody>
-                  {r.pooling.parts.map((p) => (
-                    <tr key={p.part} title={p.reason}>
-                      <td>{p.part}</td><td>{num(p.uses_per_week, 2)}</td><td>{money(p.local_cost_per_week, 2)}</td><td>{money(p.pooled_cost_per_week, 2)}</td>
-                      <td>{p.decision === "local" ? "local" : <span className="badge delay">pool at DC</span>}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {r.pooling.parts.filter((p) => p.decision !== "local").map((p) => (
-                <p key={p.part} className="note small">{p.part}: {p.reason} Pooling across three centers also needs {num(p.network_safety_stock_pooled_units, 2)} instead of {num(p.network_safety_stock_local_units, 2)} safety units.</p>
-              ))}
-            </section>
-          </>
+          <section className="block">
+            <header><h3>Held-out comparison, {money(r.config.budget)} and {r.config.warehouse_lead_days}-day DC lead</h3></header>
+            <table className="cmp" data-testid="opening-table">
+              <thead><tr><th>Measure</th><th>ABC rule</th><th>CP-SAT</th><th>CP-SAT minus ABC</th></tr></thead>
+              <tbody>
+                <tr><td>Spend of {money(r.config.budget)}</td><td data-testid="spend-abc">{money(r.plans.abc.spend)}</td>
+                  <td data-testid="spend-cpsat">{r.plans.cpsat.infeasible ? "infeasible" : money(r.plans.cpsat.spend)}</td><td>{d ? money(d.spend) : ""}</td></tr>
+                <tr><td>Weighted coverage<div className="muted small">weighted jobs with a complete kit on time / weighted jobs demanded</div></td>
+                  <td data-testid="cov-abc"><b>{pct(r.plans.abc.evaluation.weighted_coverage, 1)}</b></td>
+                  <td data-testid="cov-cpsat"><b>{r.plans.cpsat.infeasible ? "" : pct(r.plans.cpsat.evaluation.weighted_coverage, 1)}</b></td>
+                  <td data-testid="cov-diff">{d ? pp(d.weighted_coverage) : ""}</td></tr>
+                <tr><td>Job coverage</td><td>{pct(r.plans.abc.evaluation.job_coverage, 1)}</td><td>{r.plans.cpsat.infeasible ? "" : pct(r.plans.cpsat.evaluation.job_coverage, 1)}</td><td>{d ? pp(d.job_coverage) : ""}</td></tr>
+                <tr><td>Critical repair coverage<div className="muted small">{num(r.plans.abc.evaluation.critical_jobs_mean, 1)} critical jobs per sample</div></td>
+                  <td>{pct(r.plans.abc.evaluation.critical_coverage, 1)}</td><td data-testid="crit-cpsat">{r.plans.cpsat.infeasible ? "" : pct(r.plans.cpsat.evaluation.critical_coverage, 1)}</td><td>{d ? pp(d.critical_coverage) : ""}</td></tr>
+                <tr><td>Jobs without a complete kit<div className="muted small">mean of {num(r.plans.abc.evaluation.jobs_demanded_mean, 1)} jobs demanded</div></td>
+                  <td>{num(r.plans.abc.evaluation.jobs_uncovered_mean, 1)}</td><td>{r.plans.cpsat.infeasible ? "" : num(r.plans.cpsat.evaluation.jobs_uncovered_mean, 1)}</td><td>{d ? num(d.jobs_uncovered_mean, 1) : ""}</td></tr>
+                <tr><td>Coverage, worst 10% of samples</td><td>{pct(r.plans.abc.evaluation.weighted_coverage_p10, 1)}</td><td>{r.plans.cpsat.infeasible ? "" : pct(r.plans.cpsat.evaluation.weighted_coverage_p10, 1)}</td><td /></tr>
+                <tr><td>Stock left unused after 28 days</td><td>{money(r.plans.abc.evaluation.unused_inventory_value_mean)}</td><td>{r.plans.cpsat.infeasible ? "" : money(r.plans.cpsat.evaluation.unused_inventory_value_mean)}</td><td /></tr>
+                <tr><td>Value held in the DC pool</td><td>{money(r.plans.abc.pooled_value)}</td><td>{r.plans.cpsat.infeasible ? "" : money(r.plans.cpsat.pooled_value)}</td><td /></tr>
+              </tbody>
+            </table>
+            <p className="small muted" data-testid="opening-status">
+              ABC: {r.plans.abc.status}, best of {r.plans.abc.tuning?.trials} settings. CP-SAT: {r.plans.cpsat.status}
+              {r.plans.cpsat.optimality_gap !== undefined && `, gap ${pct(r.plans.cpsat.optimality_gap, 2)}`}
+              {r.plans.cpsat.solve_seconds !== undefined && `, ${r.plans.cpsat.solve_seconds}s`}.
+            </p>
+            {r.plans.cpsat.infeasible && <div className="note warn" data-testid="opening-infeasible">{r.plans.cpsat.infeasible_reason}</div>}
+          </section>
+        )}
+        {r && (
+          <section className="block">
+            <header><h3>Coverage by center</h3></header>
+            <table className="cmp">
+              <thead><tr><th>Center</th><th>Jobs / 28 days</th><th>ABC rule</th><th>CP-SAT</th></tr></thead>
+              <tbody>
+                {r.config.centers.map((c) => (
+                  <tr key={c}><td>{SITE_LABEL[c] ?? c}</td><td>{num(r.plans.abc.evaluation.by_center[c]?.demanded_mean ?? 0, 1)}</td>
+                    <td>{pct(r.plans.abc.evaluation.by_center[c]?.coverage ?? 0, 1)}</td>
+                    <td>{r.plans.cpsat.infeasible ? "" : pct(r.plans.cpsat.evaluation.by_center[c]?.coverage ?? 0, 1)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+        {r && (
+          <section className="block">
+            <header><h3>How the ABC rule classed each part</h3></header>
+            <p className="small muted">Ranked by 28-day usage times unit cost. Tuned settings: {Object.entries(r.plans.abc.params ?? {}).map(([k, v]) => `${k} ${v}`).join(", ")}.</p>
+            <table className="cmp">
+              <thead><tr><th>Part</th><th>Usage value</th><th>Class</th><th>Critical</th></tr></thead>
+              <tbody>
+                {r.abc_classes.map((c) => (
+                  <tr key={c.part} className={c.part === picked ? "selected" : ""} onClick={() => setPicked(c.part)} style={{ cursor: "pointer" }}>
+                    <td>{c.part}</td><td>{money(c.usage_value)}</td><td>{c.abc}</td><td>{c.criticality === "high" ? "yes" : ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+        {g && (
+          <section className="block" data-testid="historical">
+            <header><h3>{g.historical_single_center.label}</h3></header>
+            <p className="small">CP-SAT {pct(g.historical_single_center.cpsat.weighted_coverage, 1)} for {money(g.historical_single_center.cpsat.spend)};
+              part-by-part rule {pct(g.historical_single_center.part_by_part.weighted_coverage, 1)} for {money(g.historical_single_center.part_by_part.spend)}, budget {money(g.historical_single_center.budget)}.</p>
+            <p className="small muted">{g.historical_single_center.metric} A different model from the comparison above, so the numbers are not comparable.</p>
+          </section>
         )}
         {demand.data && (
           <section className="block" data-testid="batching">
@@ -216,7 +237,7 @@ export default function OpeningStock({ net }: { net: Network; reducedMotion: boo
             <p className="small muted">{demand.data.batching.part} at {demand.data.batching.center}, a comparable center. {demand.data.batching.order_rule}.</p>
             <LineChart
               x={demand.data.batching.weeks.map((w) => w.week)}
-              height={180}
+              height={170}
               yLabel="Units per week"
               series={[
                 { label: "Requests", color: "#1c2730", values: demand.data.batching.weeks.map((w) => w.requests) },
@@ -227,18 +248,52 @@ export default function OpeningStock({ net }: { net: Network; reducedMotion: boo
             />
             <p className="small">
               Requests average {demand.data.batching.summary.true_demand_per_week} a week; consumption shows {demand.data.batching.summary.consumption_per_week} because {demand.data.batching.summary.unmet_total} requests went unmet.
-              Orders vary {demand.data.batching.summary.orders_cv} (coefficient of variation) against {demand.data.batching.summary.demand_cv} for requests. {demand.data.batching.summary.note}
             </p>
           </section>
         )}
         {r && (
           <details className="small">
             <summary>Model and assumptions</summary>
-            <p style={{ margin: "6px 0" }}>{r.objective}</p>
+            <p style={{ margin: "6px 0" }}>{r.metric}</p>
+            <p style={{ margin: "6px 0" }}>{r.operating_rule}</p>
             <ul style={{ paddingLeft: 18, margin: 0 }}>{r.assumptions.map((a) => <li key={a}>{a}</li>)}</ul>
           </details>
         )}
       </aside>
+    </div>
+  );
+}
+
+/** Which mounting-kit jobs each plan covers, and from where, by booking lead. */
+function KitJobs({ r }: { r: OpeningComparison }) {
+  const rows = (plan: NetPlan) => {
+    const m: Record<string, number> = {};
+    for (const j of plan.evaluation?.focus_part_jobs ?? []) {
+      const k = `${j.center}|${j.source}`;
+      m[k] = (m[k] ?? 0) + j.jobs_mean;
+    }
+    return m;
+  };
+  const a = rows(r.plans.abc);
+  const c = r.plans.cpsat.infeasible ? {} : rows(r.plans.cpsat);
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(c)])].sort();
+  const leadPooled = r.plans.cpsat.evaluation?.focus_part_jobs?.filter((j) => j.source === "pool" || j.source === "mixed") ?? [];
+  return (
+    <div data-testid="kit-jobs">
+      <h4 className="small">Door repair jobs per 28 days, by where the kit came from</h4>
+      <table className="cmp">
+        <thead><tr><th>Center and source</th><th>ABC rule</th><th>CP-SAT</th></tr></thead>
+        <tbody>
+          {keys.map((k) => {
+            const [center, src] = k.split("|");
+            return <tr key={k}><td>{SITE_LABEL[center] ?? center}, {SOURCE_LABEL[src] ?? src}</td><td>{num(a[k] ?? 0, 1)}</td><td>{num(c[k] ?? 0, 1)}</td></tr>;
+          })}
+        </tbody>
+      </table>
+      {leadPooled.length > 0 && (
+        <p className="small muted">CP-SAT serves pooled kits only to jobs booked at least {r.config.warehouse_lead_days} days ahead
+          (booking leads used: {[...new Set(leadPooled.map((j) => j.booking_lead))].sort((x, y) => x - y).join(", ")} days). Walk-ins and short-notice jobs need local kits.</p>
+      )}
     </div>
   );
 }

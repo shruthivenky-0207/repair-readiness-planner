@@ -13,6 +13,11 @@ How each policy picks from the menu:
   adaptive_rule     replenish when position <= adaptive min; if kits are needed before a receipt
                     that is two or more days away, transfer when the donor covers at least half
                     the need, otherwise expedite
+  rolling_horizon   for each feasible action, simulate the next few days on a copy of the state that
+                    holds only what is known today (unbooked jobs replaced by a forecast from observed
+                    bookings, future disruptions removed, today's route conditions assumed to persist),
+                    with the adaptive rule playing the later days; take the action with the lowest
+                    modeled cost and replan tomorrow
   q_learning        greedy action from the frozen Q-table for the discretized state
 """
 
@@ -23,10 +28,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+import time
+
+from rrp.domain.models import RepairJob
 from rrp.learning.env import DONOR, FOCUS, PART, Observation, RewardWeights, ScenarioSpec, observe
 from rrp.planning.feasibility import ActionOption, feasible_actions, round_to_pack
 from rrp.planning.minmax import Z_BY_CRITICALITY, MinMaxPolicy, compute_minmax
-from rrp.simulation.engine import Dispatch
+from rrp.simulation.engine import Dispatch, dispatch, run
 from rrp.simulation.state import SimState
 
 ACTIONS = ["wait", "replenish", "transfer", "expedite", "replenish+transfer", "replenish+expedite"]
@@ -112,7 +120,15 @@ class BenchPolicy:
     def choose(self, obs: Observation, menu: list[MenuItem]) -> tuple[str, str]:
         raise NotImplementedError
 
+    latency_ms: list = field(default_factory=list)
+
     def decide(self, st: SimState, day: int) -> list[Dispatch]:
+        t0 = time.perf_counter()
+        out = self._decide(st, day)
+        self.latency_ms.append((time.perf_counter() - t0) * 1000)
+        return out
+
+    def _decide(self, st: SimState, day: int) -> list[Dispatch]:
         obs = observe(st, day, self.spec)
         cost = self.day_cost(st, day, obs)
         menu = build_menu(st, day, obs, self.spec.focus_rate)
@@ -151,7 +167,7 @@ class FixedMinMax(BenchPolicy):
             return "replenish", f"position {obs.position} <= fixed min {self.mm.min_qty}"
         return "wait", f"position {obs.position} > fixed min {self.mm.min_qty}"
 
-    def decide(self, st, day):
+    def _decide(self, st, day):
         # fixed policy orders up to its own fixed max, not the adaptive max
         obs = observe(st, day, self.spec)
         self.on_cost(st, day, obs, self.day_cost(st, day, obs))
@@ -194,6 +210,71 @@ class AdaptiveRule(BenchPolicy):
         if replenish:
             return "replenish", f"position {obs.position} <= adaptive min {mm.min_qty}"
         return "wait", f"position {obs.position} > adaptive min {mm.min_qty}"
+
+
+FOCUS_BOOKING_LEAD = 2  # focus jobs are booked two days ahead, donor jobs four (see env.build_episode)
+DONOR_BOOKING_LEAD = 4
+
+
+class RollingHorizon(BenchPolicy):
+    def __init__(self, spec: ScenarioSpec, lookahead: int = 5, **kw):
+        super().__init__(spec, name="rolling_horizon", **kw)
+        self.lookahead = lookahead
+        self._st: SimState | None = None
+        self._day = 0
+        self._scores: dict[str, float] = {}
+
+    def _decide(self, st, day):
+        self._st, self._day = st, day
+        return super()._decide(st, day)
+
+    def forecast(self, obs: Observation, day: int) -> list[tuple[int, RepairJob]]:
+        """Expected jobs not yet booked, spread evenly by cumulative rounding. Built only from observed
+        bookings (focus) and the planning rate (donor)."""
+        mu = adaptive_params(obs, self.spec.focus_rate).mu
+        out = []
+        for loc, rate, lead, tag in ((FOCUS, mu, FOCUS_BOOKING_LEAD, "F"), (DONOR, self.spec.donor_rate, DONOR_BOOKING_LEAD, "G")):
+            acc, made = 0.0, 0
+            for t in range(day + lead + 1, day + self.lookahead + 1):
+                acc += rate
+                while made + 1 <= acc + 1e-9:
+                    made += 1
+                    out.append((max(day + 1, t - lead), RepairJob(id=f"{tag}{day}-{made}", location=loc, repair_type="RT-DOOR",
+                                                                 vehicle_group="V-SED", requested_day=t, label="forecast")))
+        return out
+
+    def rollout_cost(self, st: SimState, day: int, item: MenuItem, obs: Observation) -> float:
+        """Modeled cost of taking `item` today, then following the adaptive rule for the lookahead.
+        Same weights as the benchmark: network freight, job-days at both centers, kits held."""
+        w = self.weights
+        sim = st.planning_copy(day, self.lookahead, self.forecast(obs, day))
+        for o, q in item.parts:
+            dispatch(sim, Dispatch(o, PART, FOCUS, q, "lookahead"), day)
+        base = AdaptiveRule(self.spec, weights=w)
+        donor = donor_background(self.spec)
+        waits0 = {k: js.waiting_days for k, js in sim.jobs.items()}
+        kit_days = 0
+        for t in range(day + 1, day + self.lookahead + 1):
+            run(sim, 1, [donor, base], record=False, start_day=t)
+            kit_days += sim.on_hand[(FOCUS, PART)] + sim.reserved[(FOCUS, PART)]
+        focus_wait = sum(js.waiting_days - waits0.get(k, 0) for k, js in sim.jobs.items() if js.job.location == FOCUS)
+        donor_wait = sum(js.waiting_days - waits0.get(k, 0) for k, js in sim.jobs.items() if js.job.location == DONOR)
+        return (w.freight * sim.freight_spent + w.job_day * focus_wait + w.donor_job_day * donor_wait
+                + w.holding_per_kit_day * kit_days)
+
+    def choose(self, obs, menu):
+        st, day = self._st, self._day
+        scores = {}
+        for m in menu:
+            if m.feasible:
+                scores[m.action] = round(self.rollout_cost(st, day, m, obs), 2)
+        self._scores = scores
+        best = min(scores, key=lambda a: (scores[a], next(m.freight for m in menu if m.action == a), ACTIONS.index(a)))
+        return best, (f"lowest modeled cost over the next {self.lookahead} days: {scores[best]:,.0f} "
+                      f"(forecast {adaptive_params(obs, self.spec.focus_rate).mu:.2f} jobs a day)")
+
+    def extra_trace(self, obs):
+        return {"lookahead_costs": dict(self._scores)}
 
 
 def discretize(obs: Observation, planned_rate: float) -> tuple:

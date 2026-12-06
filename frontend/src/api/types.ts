@@ -374,30 +374,74 @@ export interface ReplenResult {
 }
 
 export interface Stat { mean: number; sd: number; ci95: number; median: number; p90: number }
-export type MetricName = "total_cost" | "job_days" | "parts_ready_rate" | "freight" | "avg_inventory_value" | "donor_shortage_job_days" | "unresolved_backlog";
+export type MetricName = "total_cost" | "job_days" | "parts_ready_rate" | "freight" | "holding_cost" | "avg_inventory_value" | "donor_shortage_job_days" | "unresolved_backlog";
 export type PolicyName = "fixed_minmax" | "adaptive_rule" | "rolling_horizon" | "q_learning";
+
+export type DatasetName = "synthetic" | "external";
+
+export interface DatasetBlock {
+  scenario_count: number;
+  summary: Record<PolicyName, Record<MetricName, Stat>>;
+  cost_parts_mean: Record<PolicyName, { waiting: number; freight: number; holding: number; donor: number }>;
+  ranking_by_mean_cost: PolicyName[];
+  paired_differences: Record<string, Record<MetricName, Stat> & { a_better_cost_share: number }>;
+  by_condition: Record<string, { scenarios: number } & Record<PolicyName, Record<string, number>>>;
+  normal_vs_disrupted: Record<string, { scenarios: number } & Record<PolicyName, number | null>>;
+  job_day_sensitivity: { job_day_cost: number; mean_cost: Record<PolicyName, number>; ranking: PolicyName[] }[];
+  decision_latency: Record<PolicyName, { mean_ms: number; p95_ms: number }>;
+  featured_seeds: {
+    q_worst_vs_rule: number;
+    q_best_vs_rule: number;
+    q_worst_vs_rule_gap: number;
+    top_policy_worst: { seed: number; policy: PolicyName; versus: PolicyName; cost_gap: number };
+  };
+  held_out_seed_list: number[];
+}
+
+export interface Lifecycle {
+  dataset: DatasetName;
+  start_kits: Record<string, number>;
+  combos: string[];
+  scenario_count: number;
+  summary: Record<string, Record<"total_cost" | "job_days" | "freight" | "holding_cost" | "parts_ready_rate", Stat>>;
+  ranking_by_mean_cost: string[];
+  paired_opening_effect: Record<PolicyName, { total_cost: Stat; job_days: Stat }> | null;
+}
+
+export interface Provenance {
+  source: Record<string, string | string[]> & { name: string; url: string; doi: string; license: string; license_url: string; creators: string[]; version: string; retrieved: string; zip_sha256: string; zip_md5: string; attribution: string };
+  validation: Record<string, number | boolean | string | string[] | null>;
+  rows_in_source: number;
+  date_range: [string, string];
+  split: { train_months: [number, number]; train_range: [string, string]; held_out_months: [number, number]; held_out_range: [string, string] };
+  selection: { rule: string; series_kept: number; series_dropped_missing: number };
+  fields_original: string[];
+  fields_generated: string[];
+  caveat: string;
+  created_at: string;
+}
 
 export interface BenchmarkSummary {
   benchmark_id: string;
   q_table_hash: string;
   created_at: string;
   config: {
-    eval: { held_out_seed_start: number; scenarios: number };
+    eval: { held_out_seed_start: number; scenarios: number; datasets: DatasetName[] };
     train: { train_seed_start: number; train_scenarios: number; episodes: number; alpha: number; gamma: number; epsilon_start: number; epsilon_end: number; rng_seed: number };
     reward_weights: { job_day: number; freight: number; holding_per_kit_day: number; donor_job_day: number };
     horizon_days: number;
     held_out_seeds: [number, number];
     training_seeds: [number, number];
+    rolling_horizon: { lookahead_days: number; mean_cost_by_lookahead: Record<string, number>; tuning_seeds: [number, number] };
+    setup: string;
   };
   policies: Record<PolicyName, string>;
-  scenario_count: number;
-  summary: Record<PolicyName, Record<MetricName, Stat>>;
-  paired_differences: Record<string, Record<MetricName, Stat> & { a_better_cost_share: number }>;
-  by_condition: Record<string, { scenarios: number } & Record<PolicyName, Record<string, number>>>;
-  ranking_by_mean_cost: PolicyName[];
-  featured_seeds: { q_worst_vs_rule: number; q_best_vs_rule: number };
-  replay_seeds: number[];
-  held_out_seed_list: number[];
+  dataset: DatasetName;
+  available_datasets: DatasetName[];
+  result: DatasetBlock;
+  lifecycle: Lifecycle | null;
+  provenance?: Provenance;
+  historical_v1?: { benchmark_id: string; q_table_hash: string; scenario_count: number; mean_total_cost: Record<string, number>; note: string };
   notes: string[];
   eval_seconds: number;
   q_policy: { algorithm: string; reward: string; state: Record<string, string>; actions: string[]; states_visited: number; train_seconds: number; learning_curve: { episode: number; epsilon: number; mean_reward: number }[] };
@@ -432,7 +476,7 @@ export interface BenchRow {
 
 export interface ReplayResponse {
   seed: number;
-  spec: { seed: number; spike: [number, number, number] | null; route_delay: [number, number, number] | null; donor_change: [number, number] | null; conditions: string[]; focus_rate: number };
+  spec: { seed: number; spike: [number, number, number] | null; route_delay: [number, number, number] | null; donor_change: [number, number] | null; conditions: string[]; focus_rate: number; dataset?: string; series?: string | null; start_month?: number | null };
   policies: Record<PolicyName, BenchRow>;
 }
 
@@ -459,4 +503,89 @@ export interface CompareResponse {
   markers: { a: Marker[]; b: Marker[] };
   totals: { a: { job_days: number; freight: number; parts_ready: number }; b: { job_days: number; freight: number; parts_ready: number } };
   benchmark_id: string;
+}
+
+/* ---------- opening stock, network model (ABC rule versus CP-SAT) ---------- */
+
+export interface NetEvaluation {
+  samples: number;
+  weighted_coverage: number;
+  weighted_coverage_p10: number;
+  jobs_covered_mean: number;
+  jobs_demanded_mean: number;
+  jobs_uncovered_mean: number;
+  job_coverage: number;
+  critical_coverage: number;
+  critical_jobs_mean: number;
+  by_center: Record<string, { covered_mean: number; demanded_mean: number; coverage: number }>;
+  by_source_mean: Record<string, number>;
+  unused_inventory_value_mean: number;
+  focus_part_jobs: { center: string; source: string; booking_lead: number; jobs_mean: number }[];
+}
+
+export interface NetPlan {
+  label: string;
+  status: string;
+  coverage_status?: string;
+  tie_break_status?: string;
+  optimality_gap?: number;
+  solve_seconds?: number;
+  infeasible?: boolean;
+  infeasible_reason?: string;
+  params?: Record<string, number | string>;
+  tuning?: { trials: number; grid: Record<string, (number | string)[]>; fit_weighted_coverage: number; worst_fit_weighted_coverage: number };
+  units: Record<string, Record<string, number>>;
+  spend: number;
+  budget: number;
+  budget_used: number;
+  storage_used: Record<string, number>;
+  storage_capacity: Record<string, number>;
+  units_by_part: Record<string, Record<string, number>>;
+  supply_binding_parts: string[];
+  pooled_value: number;
+  evaluation: NetEvaluation;
+  fit_evaluation: NetEvaluation;
+}
+
+export interface AbcClassRow {
+  part: string;
+  usage_units: number;
+  usage_value: number;
+  criticality: string;
+  cumulative_share: number;
+  abc: "A" | "B" | "C";
+  per_center_units: Record<string, number>;
+}
+
+export interface OpeningComparison {
+  config: Record<string, unknown> & { budget: number; warehouse_lead_days: number; fit_samples: number; eval_samples: number; critical_target: number | null; pool: string; centers: string[]; storage: Record<string, number> };
+  sites: string[];
+  abc_classes: AbcClassRow[];
+  plans: { abc: NetPlan; cpsat: NetPlan };
+  difference_cpsat_minus_abc_pp: null | { weighted_coverage: number; job_coverage: number; critical_coverage: number; jobs_uncovered_mean: number; spend: number };
+  metric: string;
+  operating_rule: string;
+  assumptions: string[];
+}
+
+export interface OpeningGrid {
+  default_key: string;
+  budgets: number[];
+  leads: number[];
+  entries: Record<string, OpeningComparison>;
+  historical_single_center: {
+    label: string;
+    metric: string;
+    budget: number;
+    cpsat: { spend: number; weighted_coverage: number };
+    part_by_part: { spend: number; weighted_coverage: number };
+    jobs_demanded_mean: number;
+  };
+}
+
+/* ---------- replenishment comparison ---------- */
+
+export interface ReplenishmentCompare {
+  inputs: { location: string; part: string; demand_multiplier: number; lead_time_days: number | null; horizon_days: number; seed: number };
+  runs: { fixed: ReplenResult; adaptive: ReplenResult };
 }

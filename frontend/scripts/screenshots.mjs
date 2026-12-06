@@ -24,6 +24,8 @@ for (const s of all) {
   if (s === "opening") { await page.goto(`${base}/?view=opening`); await page.waitForSelector("[data-testid=opening-ready]", { timeout: 120000 }); await shot("opening"); }
   if (s === "replenishment") { await page.goto(`${base}/?view=replenishment`); await page.waitForSelector("[data-testid=replenishment-ready]", { timeout: 60000 }); await shot("replenishment"); }
   if (s === "benchmark") { await page.goto(`${base}/?view=benchmark`); await page.waitForSelector("[data-testid=benchmark-ready]", { timeout: 60000 }); await shot("benchmark"); }
+  if (s === "compare-detail") { await page.goto(`${base}/?view=benchmark`); await page.getByTestId("jump-decisive").waitFor({ timeout: 30000 }); await page.getByTestId("jump-decisive").click(); await page.getByTestId("difference-panel").scrollIntoViewIfNeeded(); await shot("compare-detail"); }
+  if (s === "lifecycle") { await page.goto(`${base}/?view=benchmark`); await page.waitForSelector("[data-testid=benchmark-ready]", { timeout: 60000 }); await page.getByTestId("bench-tab-lifecycle").click(); await shot("lifecycle"); }
   if (s === "fallback") { await page.goto(`${base}/?view=lab&webgl=off`); await page.getByTestId("load-interview").first().click(); await page.getByTestId("recommendation").waitFor(); await shot("fallback"); }
 }
 console.log(errors.length ? errors.join("\n") : "no console errors");

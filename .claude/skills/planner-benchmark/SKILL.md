@@ -14,10 +14,16 @@ description: Benchmark and opening stock rules for Repair Readiness Planner. Use
 
 ## Reproduce
 ```bash
-make train        # Q-table, about 2 minutes
-make benchmark    # all experiments from the frozen policy
-cd backend && uv run pytest -q tests/test_learning.py tests/test_planning.py
+make import-external  # Car Parts zip into backend/var/external (gitignored), checksum checked
+make train            # Q-table, about 2 minutes
+make opening          # ABC vs CP-SAT grid: 4 budgets x 4 DC lead times, about 8 minutes -> opening_grid.json
+make benchmark        # 4 policies x 2 datasets x 300 seeds, plus the 8-cell lifecycle matrix -> benchmark.json
+cd backend && uv run pytest -q tests/test_learning.py tests/test_methods.py tests/test_planning.py
 ```
+`make results` runs all four in order. `benchmark` reads the default opening plans from `opening_grid.json` to set lifecycle starting kits, so run `opening` first.
+- `benchmark_v1.json` is the first benchmark (3 policies, regime read from the generator). Keep it unchanged; the CLI copies its means into `historical_v1`.
+- The rolling-horizon lookahead is tuned on training seeds inside `benchmark()`; never tune on held-out seeds.
+- CP-SAT runs in two stages (max weighted coverage, then min spend at that coverage). Stage two is hinted with the stage-one plan; report both statuses.
 Results land in `backend/rrp/data/results/`. The API loads them at startup and never trains in a request. After regenerating, compare `benchmark_id` and `q_table_hash` and update README tables only from the new file.
 
 ## Provenance

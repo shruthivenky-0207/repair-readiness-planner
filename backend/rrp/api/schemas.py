@@ -49,6 +49,21 @@ class ReplenishmentRequest(BaseModel):
     seed: int = 3
 
 
+class OpeningNetworkRequest(BaseModel):
+    budget: float = Field(default=18000, ge=4000, le=60000)
+    warehouse_lead_days: int = Field(default=3, ge=0, le=14)
+    critical_target: float | None = Field(default=None, ge=0, le=1)
+
+
+class ReplenishmentCompareRequest(BaseModel):
+    location: str = "SC-PRR"
+    part: str = "KIT-DR"
+    demand_multiplier: float = Field(default=1.0, ge=0.2, le=4.0)
+    lead_time_days: int | None = Field(default=None, ge=0, le=30)
+    horizon_days: int = Field(default=28, ge=7, le=90)
+    seed: int = 3
+
+
 class ExplainRequest(BaseModel):
     run_id: str
     intent: str = Field(description="A supported intent id, or auto to classify the question text")

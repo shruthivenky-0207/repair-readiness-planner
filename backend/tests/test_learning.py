@@ -1,6 +1,7 @@
 """Q-learning and the benchmark harness."""
 
 import copy
+import hashlib
 import json
 
 import pytest
@@ -55,13 +56,21 @@ def test_total_cost_matches_reward_weights():
 
 
 def test_held_out_seeds_are_disjoint_from_training(small_policy):
-    out = benchmark(small_policy, EvalConfig(held_out_seed_start=50_000, scenarios=6), progress=False)
+    cfg = EvalConfig(held_out_seed_start=50_000, scenarios=4, tune_seeds=2, lookahead_candidates=(3,), workers=1)
+    out = benchmark(small_policy, cfg, progress=False, lifecycle_start_kits={"abc": 7, "cpsat": 4})
     lo, hi = out["config"]["training_seeds"]
-    assert all(not lo <= r["seed"] <= hi for r in out["rows"])
-    assert out["scenario_count"] == 6
-    assert set(out["summary"]) == set(POLICIES)
+    for ds in ("synthetic", "external"):
+        block = out["datasets"][ds]
+        assert all(not lo <= r["seed"] <= hi for r in block["rows"])
+        assert block["scenario_count"] == 4
+        assert set(block["summary"]) == set(POLICIES)
+        # every policy sees the same seeds: paired differences use matching scenarios
+        assert {p: sorted(r["seed"] for r in block["rows"] if r["policy"] == p) for p in POLICIES} == {
+            p: list(range(50_000, 50_004)) for p in POLICIES}
+    assert len(out["lifecycle"]["combos"]) == 8
+    assert out["config"]["rolling_horizon"]["lookahead_days"] == 3
     with pytest.raises(AssertionError):
-        benchmark(small_policy, EvalConfig(held_out_seed_start=1000, scenarios=2), progress=False)
+        benchmark(small_policy, EvalConfig(held_out_seed_start=1000, scenarios=2, workers=1), progress=False)
 
 
 def test_state_discretization_is_bounded():
@@ -75,6 +84,8 @@ def test_state_discretization_is_bounded():
 def test_saved_results_load_without_retraining():
     bench = json.loads((RESULTS_DIR / "benchmark.json").read_text())
     q = json.loads((RESULTS_DIR / "q_policy.json").read_text())
-    assert bench["scenario_count"] >= 100
     assert bench["config"]["train"] == q["train_config"]
-    assert "q_learning" in bench["summary"]
+    assert bench["q_table_hash"] == hashlib.sha256(json.dumps(q["q_table"], sort_keys=True).encode()).hexdigest()[:12]
+    for block in bench["datasets"].values():
+        assert block["scenario_count"] >= 100
+        assert set(block["summary"]) == set(POLICIES)
