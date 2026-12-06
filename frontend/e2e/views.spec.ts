@@ -25,7 +25,7 @@ test("facility click opens detail tied to the run", async ({ page }) => {
   await expect(page.getByTestId("qty-transfer")).toHaveText("3");
   await page.getByTestId("webgl-fallback").getByText("Cedar Hollow", { exact: true }).click();
   await expect(page.getByTestId("facility-card")).toContainText("KIT-DR");
-  await expect(page.getByTestId("facility-card")).toContainText("run-");
+  await expect(page.getByTestId("facility-card")).toContainText("Close of day 0");
 });
 
 test("WebGL fallback works in replenishment and benchmark views", async ({ page }) => {
@@ -33,7 +33,9 @@ test("WebGL fallback works in replenishment and benchmark views", async ({ page 
   await expect(page.getByTestId("webgl-fallback")).toBeVisible();
   await expect(page.getByTestId("replen-decision")).toBeVisible();
   await page.goto("/?view=benchmark&webgl=off");
-  // side-by-side replay draws one 2D map per policy
+  // one map with a policy toggle; side by side draws one 2D map per policy
+  await expect(page.getByTestId("webgl-fallback")).toHaveCount(1);
+  await page.getByTestId("side-by-side").check();
   await expect(page.getByTestId("webgl-fallback")).toHaveCount(2);
   await expect(page.getByTestId("bench-table")).toBeVisible();
 });

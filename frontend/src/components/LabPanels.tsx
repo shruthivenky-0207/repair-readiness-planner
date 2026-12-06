@@ -132,7 +132,8 @@ export function WaitingCost({ result, loading, onChange }: { result: InterviewRe
   const exact = pw?.break_even_exact ?? be;
   const tied = result.ranking.tied ?? [];
   const atBreakEven = exact !== null && Math.abs(cost - exact) < 1e-4;
-  const side = be === null ? null : tied.length ? "tie" : cost > (exact ?? be) ? "expedite" : "transfer";
+  // "tie" only for the expedite break-even; another tie (for example wait and transfer) is reported in the tie note
+  const side = be === null ? null : tied.includes("expedite") ? "tie" : cost > (exact ?? be) ? "expedite" : "base";
   return (
     <div className="waiting-cost" data-testid="waiting-cost">
       <label>
@@ -154,13 +155,13 @@ export function WaitingCost({ result, loading, onChange }: { result: InterviewRe
         </button>
       </div>
       <p className="small" id="break-even-note" data-testid="break-even-note">
-        {be === null ? "No break-even between transfer and expedite in this run."
-          : <>Transfer wins below <b>{money(be, 2)}</b> per job-day, expedite wins above it{side === "tie" ? ", and at exactly that cost they tie." : "."}</>}
+        {be === null ? `No break-even between ${OPTION_NAME[(pw?.base ?? "transfer") as OptionId].toLowerCase()} and expedite in this run.`
+          : <>{OPTION_NAME[(pw?.base ?? "transfer") as OptionId]} wins below <b>{money(be, 2)}</b> per job-day, expedite wins above it{side === "tie" ? ", and at exactly that cost they tie; the tie goes to the lower-freight option." : "."}</>}
         {pending !== null || loading ? <span className="muted"> Updating</span> : null}
       </p>
-      {side === "tie" && (
+      {tied.length > 1 && (
         <div className="note tie" data-testid="tie-note">
-          <b>Tie.</b> {tied.map((t) => OPTION_NAME[t as OptionId] ?? t).join(" and ")} both score {result.options.find((o) => o.id === tied[0])?.score.toFixed(0)}.
+          <b>Tie.</b> {tied.map((t) => OPTION_NAME[t as OptionId] ?? t).join(" and ")} both have a modeled decision cost of {money(result.options.find((o) => o.id === tied[0])?.score ?? 0, 2)}.
         </div>
       )}
     </div>

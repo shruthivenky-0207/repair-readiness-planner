@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, useLatest } from "../api/client";
 import type { Envelope, InterviewRequest, InterviewResult, Network, OptionResult } from "../api/types";
-import { money, pct, shortName } from "../lib/format";
+import { shortName } from "../lib/format";
 import type { SceneModel, SceneShipment } from "../scene/NetworkScene";
 import { useTimeline, webglAvailable } from "../scene/Stage";
 import Fallback2D from "../scene/Fallback2D";
@@ -10,14 +10,15 @@ import { BayBoard, JobTrace, WaitingCost, baysAt } from "../components/LabPanels
 import { ignoreHotkey } from "../lib/keys";
 import { STATE_COLORS, modeColor } from "../scene/geometry";
 import ExplainPanel from "../components/ExplainPanel";
-import { EventLog, MARKER_LEGEND, Timeline } from "../components/Timeline";
-import { CompareNumbers, DifferencePanel, detailAt, differenceDays, type CompareSide } from "../components/CompareStage";
+import { EventLog, Timeline, milestonesFrom } from "../components/Timeline";
+import { DonorBlock, JobsTable, OptionsTable, RecommendationCard, SituationStrip, listIds, tradeOffText } from "../components/LabDecision";
+import { KPI } from "../lib/kpi";
+import { copyLink, setViewParams } from "../lib/links";
 
 type OptionId = OptionResult["id"];
 export const DEFAULT_INPUTS: InterviewRequest = { delay_days: 5, donor_extra_job: false, demand_extra_jobs: 0, job_day_cost: 15 };
 const OPTION_NAME: Record<OptionId, string> = { wait: "Wait", transfer: "Transfer", expedite: "Expedite" };
 export const OPTION_COLOR: Record<OptionId, string> = { wait: "#8c9aa5", transfer: STATE_COLORS.transfer, expedite: STATE_COLORS.expedite };
-const WINDOW = 7;
 
 export function buildInterviewScene(net: Network, res: InterviewResult, opt: OptionResult, day: number): SceneModel {
   const frame = opt.frames[Math.min(day, opt.frames.length - 1)];
@@ -62,17 +63,36 @@ export function buildInterviewScene(net: Network, res: InterviewResult, opt: Opt
 
 interface Saved {
   inputs: InterviewRequest;
-  optionId: OptionId;
-  mode: "single" | "compare";
-  pair: [OptionId, OptionId];
-  side: 0 | 1;
+  optionId: OptionId | null;
   view: LabView;
   selectedBay: string | null;
   day: number;
 }
-const STORE = "rrp.lab.v2";
+const STORE = "rrp.lab.v3";
 function loadSaved(): Partial<Saved> {
   try { return JSON.parse(sessionStorage.getItem(STORE) ?? "{}"); } catch { return {}; }
+}
+const OPTION_IDS: OptionId[] = ["wait", "transfer", "expedite"];
+/** Lab state from the address bar. A shared link wins over the tab's saved state. */
+function fromUrl(): Partial<Saved> | null {
+  const q = new URLSearchParams(window.location.search);
+  if (!["delay", "donor", "cost", "walkins", "option", "day", "bay"].some((k) => q.has(k))) return null;
+  const n = (k: string, lo: number, hi: number, d: number) => {
+    const v = Number(q.get(k));
+    return q.has(k) && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d;
+  };
+  const opt = q.get("option") as OptionId | null;
+  return {
+    inputs: {
+      delay_days: Math.round(n("delay", 0, 8, DEFAULT_INPUTS.delay_days)),
+      donor_extra_job: q.get("donor") === "1",
+      demand_extra_jobs: Math.round(n("walkins", 0, 3, 0)),
+      job_day_cost: n("cost", 0, 200, DEFAULT_INPUTS.job_day_cost ?? 15),
+    },
+    optionId: opt && OPTION_IDS.includes(opt) ? opt : null,
+    day: Math.round(n("day", 0, 60, 0)),
+    selectedBay: q.get("bay"),
+  };
 }
 
 const VIEW_NAME: Record<LabView, string> = { network: "Network", service: "Service center", donor: "Donor" };
@@ -80,21 +100,18 @@ const LabScene = lazy(() => import("../scene/LabScene"));
 const roadKey = (a: string, b: string) => [a, b].sort().join("|");
 
 export default function DisruptionLab({ net, reducedMotion }: { net: Network; reducedMotion: boolean }) {
-  // Lab state survives a trip to another tab and back (it used to reset to the fixture)
-  const saved = useMemo(loadSaved, []);
+  // a shared link wins; otherwise the state survives a trip to another tab and back
+  const saved = useMemo<Partial<Saved>>(() => fromUrl() ?? loadSaved(), []);
   const res = useLatest<Envelope<InterviewResult>>();
   const [inputs, setInputs] = useState<InterviewRequest>(saved.inputs ?? DEFAULT_INPUTS);
-  const [optionId, setOptionId] = useState<OptionId>(saved.optionId ?? "transfer");
-  const [mode, setMode] = useState<"single" | "compare">(saved.mode ?? "single");
-  const [pair, setPair] = useState<[OptionId, OptionId]>(saved.pair ?? ["transfer", "expedite"]);
-  const [side, setSide] = useState<0 | 1>(saved.side ?? 0);
+  const [optionChoice, setOptionChoice] = useState<OptionId | null>(saved.optionId ?? null);
   const [view, setViewRaw] = useState<LabView>(saved.view ?? "network");
   const [viewNonce, setViewNonce] = useState(0);
   const [selectedBay, setSelectedBay] = useState<string | null>(saved.selectedBay ?? null);
   const [inspect, setInspect] = useState(false);
   const [followId, setFollowId] = useState<string | null>(null);
-  const [diffDay, setDiffDay] = useState<number | null>(null);
   const [facility, setFacility] = useState<string | null>(null);
+  const [copied, setCopied] = useState<null | boolean>(null);
   const result = res.data?.result ?? null;
   const runId = res.data?.run.run_id;
   const horizon = result ? result.inputs.horizon_days - 1 : 9;
@@ -112,11 +129,7 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
   );
 
   const resetFixture = useCallback(() => {
-    setOptionId("transfer");
-    setMode("single");
-    setPair(["transfer", "expedite"]);
-    setSide(0);
-    setDiffDay(null);
+    setOptionChoice(null);
     setSelectedBay(null);
     setInspect(false);
     setFacility(null);
@@ -125,7 +138,7 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
     submit(DEFAULT_INPUTS);
   }, [submit, tl, setView]);
 
-  // the first screen opens on the interview fixture (or the saved state), no click needed
+  // the first screen opens on the interview fixture (or the linked or saved state), no click needed
   const restored = useRef(false);
   useEffect(() => {
     submit(saved.inputs ?? DEFAULT_INPUTS);
@@ -137,37 +150,26 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
       if (saved.day) tl.jump(saved.day);
     }
   }, [result, saved.day, tl]);
+
+  const rec = (result?.ranking.recommended ?? "transfer") as OptionId;
+  const shownId: OptionId = optionChoice ?? rec;
   useEffect(() => {
-    const s: Saved = { inputs, optionId, mode, pair, side, view, selectedBay, day: tl.day };
+    const s: Saved = { inputs, optionId: optionChoice, view, selectedBay, day: tl.day };
     sessionStorage.setItem(STORE, JSON.stringify(s));
-  }, [inputs, optionId, mode, pair, side, view, selectedBay, tl.day]);
+    // the address always describes this screen, so a copied link reopens it
+    setViewParams("lab", {
+      delay: inputs.delay_days, donor: inputs.donor_extra_job ? 1 : 0, cost: inputs.job_day_cost ?? 15,
+      walkins: inputs.demand_extra_jobs ?? 0, option: shownId, day: tl.day, bay: selectedBay,
+    });
+  }, [inputs, optionChoice, shownId, view, selectedBay, tl.day]);
 
   const toggleDonor = useCallback(() => {
     if (!result) return;
-    setView("donor");
     submit({ ...inputs, donor_extra_job: !inputs.donor_extra_job });
-  }, [inputs, result, submit, setView]);
+  }, [inputs, result, submit]);
 
   const setCost = useCallback((c: number) => submit({ ...inputs, job_day_cost: c }), [inputs, submit]);
 
-  const optA = result?.options.find((o) => o.id === pair[0]) ?? null;
-  const optB = result?.options.find((o) => o.id === pair[1]) ?? null;
-  const diffs = useMemo(() => (optA && optB ? differenceDays(optA.decisions, optB.decisions) : []), [optA, optB]);
-  const readinessSplit = useMemo(() => {
-    if (!optA || !optB) return null;
-    const i = optA.series.findIndex((p, k) => p.parts_ready !== optB.series[k]?.parts_ready);
-    return i >= 0 ? optA.series[i].day : null;
-  }, [optA, optB]);
-
-  const jumpFirstDifference = useCallback(() => {
-    if (!diffs.length) return;
-    setMode("compare");
-    setDiffDay(diffs[0]);
-    tl.jump(diffs[0]);
-  }, [diffs, tl]);
-
-  // the option the scene shows: the chosen option, or the selected side of the compare pair
-  const shownId: OptionId = mode === "compare" ? pair[side] : optionId;
   const opt = result?.options.find((o) => o.id === shownId) ?? null;
 
   const shipments = useMemo(() => {
@@ -178,21 +180,7 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
     return [...m.values()];
   }, [opt]);
   const actionShipment = shipments.find((s) => s.mode === "transfer" || s.mode === "expedite") ?? shipments.find((s) => s.delayed) ?? null;
-
-  const affected = useMemo(() => {
-    if (!result) return [];
-    if (mode === "compare" && optA && optB) {
-      const a = Object.fromEntries(optA.jobs.map((j) => [j.id, j.ready_day]));
-      const other = side === 0 ? optB : optA;
-      const mine = side === 0 ? optA : optB;
-      // bays that one side readies sooner than the other, whichever side that is
-      return mine.jobs.filter((j) => {
-        const o = other.jobs.find((x) => x.id === j.id)?.ready_day ?? null;
-        return j.location === result.snapshot.focus_location && j.ready_day !== o && a[j.id] !== undefined;
-      }).map((j) => j.id);
-    }
-    return opt?.jobs_ready_earlier ?? [];
-  }, [result, mode, optA, optB, side, opt]);
+  const affected = useMemo(() => opt?.jobs_ready_earlier ?? [], [opt]);
 
   const followShipment = useCallback(() => {
     if (!actionShipment) return;
@@ -216,34 +204,23 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
     });
   }, [setView]);
 
-  const changeOption = useCallback((o: OptionId) => { setOptionId(o); setFollowId(null); }, []);
+  const changeOption = useCallback((o: OptionId) => { setOptionChoice(o); setFollowId(null); }, []);
 
+  // playback keys only; every other action has one visible control
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (ignoreHotkey(e)) return;
-      if (e.key === "l" || e.key === "L") resetFixture();
-      else if (!result) return;
-      else if (e.key === "1") changeOption("wait");
-      else if (e.key === "2") changeOption("transfer");
-      else if (e.key === "3") changeOption("expedite");
-      else if (e.key === "d" || e.key === "D") toggleDonor();
-      else if (e.key === "c" || e.key === "C") setMode((m) => (m === "single" ? "compare" : "single"));
-      else if (e.key === "j" || e.key === "J") jumpFirstDifference();
-      else if (e.key === "f" || e.key === "F") followShipment();
-      else if (e.key === "i" || e.key === "I") toggleInspect();
-      else if (e.key === "Escape") { setSelectedBay(null); setInspect(false); }
-      else if (e.key === " ") { e.preventDefault(); tl.toggle(); }
+      if (ignoreHotkey(e) || !result) return;
+      if (e.key === " ") { e.preventDefault(); tl.toggle(); }
       else if (e.key === "ArrowRight") tl.step(1);
       else if (e.key === "ArrowLeft") tl.step(-1);
-      else if (e.key === "r" || e.key === "R") setView("network");
-      else return;
+      else if (e.key === "Escape") { setSelectedBay(null); setInspect(false); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [resetFixture, toggleDonor, jumpFirstDifference, followShipment, toggleInspect, changeOption, result, tl, setView]);
+  }, [result, tl]);
 
   const frame = opt ? opt.frames[Math.min(tl.day, opt.frames.length - 1)] : null;
-  const locName = (id: string) => shortName(net.locations.find((l) => l.id === id)?.name ?? id);
+  const locName = useCallback((id: string) => shortName(net.locations.find((l) => l.id === id)?.name ?? id), [net]);
   const bays = useMemo(() => (result && opt ? baysAt(result, opt, tl.day) : []), [result, opt, tl.day]);
   useEffect(() => {
     if (selectedBay && bays.length && !bays.some((b) => b.id === selectedBay)) setSelectedBay(null);
@@ -261,6 +238,8 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
       if (transfer && transfer.action.qty > 0) roads[roadKey("SC-CDH", "SC-PRR")] = STATE_COLORS.transfer;
       roads[roadKey("DC-TRN", "SC-PRR")] = opt.id === "expedite" ? STATE_COLORS.expedite : STATE_COLORS.delay;
     }
+    // the selected option's own route stays lit for the whole replay
+    if (actionShipment) roads[roadKey(actionShipment.source, actionShipment.destination)] = modeColor(actionShipment.mode, actionShipment.delayed);
     if (followId) {
       const s = shipments.find((x) => x.id === followId);
       if (s) roads[roadKey(s.source, s.destination)] = modeColor(s.mode, s.delayed);
@@ -282,22 +261,11 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
       selectedBay,
       followId,
     };
-  }, [result, opt, frame, shipments, tl.t, bays, selectedBay, inspect, affected, followId]);
+  }, [result, opt, frame, shipments, actionShipment, tl.t, bays, selectedBay, inspect, affected, followId]);
 
   // the 2D fallback keeps the network map model
   const fallbackModel = useMemo(() => (result && opt ? buildInterviewScene(net, result, opt, tl.day) : null), [net, result, opt, tl.day]);
-
-  const sides: [CompareSide, CompareSide] | null = useMemo(() => {
-    if (!result || !optA || !optB) return null;
-    const mk = (o: OptionResult): CompareSide => ({
-      key: o.id, label: OPTION_NAME[o.id], color: OPTION_COLOR[o.id],
-      model: buildInterviewScene(net, result, o, tl.day), series: o.series, modeledCost: o.score, costNote: o.score_arithmetic,
-    });
-    return [mk(optA), mk(optB)];
-  }, [result, optA, optB, net, tl.day]);
-
-  const detail = result && optA && optB && diffDay !== null
-    ? detailAt(optA.decisions, optB.decisions, optA.series, optB.series, diffDay, WINDOW) : null;
+  const milestones = useMemo(() => (result && opt ? milestonesFrom(opt.markers, locName, result.snapshot.focus_location) : []), [result, opt, locName]);
 
   const facilityCard = facility && frame ? (
     <div className="facility-card" data-testid="facility-card">
@@ -305,7 +273,7 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
         <h3>{net.locations.find((l) => l.id === facility)?.name}</h3>
         <button className="btn ghost" onClick={() => setFacility(null)} aria-label="Close facility detail">Close</button>
       </header>
-      <p className="muted small">Day {tl.day} of the {OPTION_NAME[shownId].toLowerCase()} replay, {runId}</p>
+      <p className="muted small">Close of day {tl.day}, {OPTION_NAME[shownId].toLowerCase()} replay</p>
       <table>
         <thead><tr><td>Part</td><td>Free</td><td>Reserved</td><td>Inbound</td></tr></thead>
         <tbody>
@@ -317,36 +285,27 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
     </div>
   ) : null;
 
-  const lanes = mode === "compare" && optA && optB
-    ? [{ label: OPTION_NAME[optA.id], markers: optA.markers }, { label: OPTION_NAME[optB.id], markers: optB.markers }]
-    : opt ? [{ label: "Prairie Ridge", markers: opt.markers }] : [];
-
   const readyCount = bays.filter((b) => b.status === "ready" || b.status === "done").length;
   const moving = shipments.filter((s) => tl.t >= s.dispatch && tl.t < s.eta);
-  const caption = opt ? (
-    <>
-      <b>Day {tl.day}, {OPTION_NAME[opt.id]}:</b> {readyCount} of {bays.length} jobs parts-ready.{" "}
-      {moving.length
-        ? moving.map((s) => `${s.qty} kits ${s.delayed ? "late on" : "on"} the ${locName(s.source)} road, arriving day ${s.eta}`).join("; ") + "."
-        : "No kit shipment on the road."}
-    </>
-  ) : null;
+  const point = opt?.series[Math.min(tl.day, opt.series.length - 1)];
 
-  const rowFor = (o: OptionResult, primary: boolean) => ({ key: o.id, label: OPTION_NAME[o.id], color: OPTION_COLOR[o.id], bays: result ? baysAt(result, o, tl.day) : [], primary });
-  const boardRows = !result || !opt ? [] : mode === "compare" && optA && optB
-    ? [rowFor(optA, side === 0), rowFor(optB, side === 1)]
-    : [rowFor(opt, true)];
+  // the selected route, quantity, ETA, and the bays it changes, stated once above the scene
+  const routeLine = result && opt ? (() => {
+    const s = actionShipment;
+    const changed = opt.id === "wait" ? opt.by_deadline.missing_jobs.map((j) => j.id) : affected;
+    const bayText = changed.length ? ` Bays ${listIds(changed)} become parts-ready ${opt.id === "wait" ? `on day ${result.snapshot.delayed_shipment.eta_day}` : `on day ${s?.eta ?? ""}, earlier than waiting`}.` : " No bay becomes parts-ready sooner.";
+    if (!s) return `${OPTION_NAME[opt.id]}: no shipment.${bayText}`;
+    return `${OPTION_NAME[opt.id]}: ${s.qty} kits, ${locName(s.source)} to ${locName(s.destination)}, ${s.delayed ? `late, now arriving day ${s.eta}` : `dispatched day ${s.dispatch}, arriving day ${s.eta}`}.${bayText}`;
+  })() : null;
 
   const noWebGL = !webglAvailable;
   const viewTitle = noWebGL ? "Camera views need WebGL. The 2D map shows the whole network." : undefined;
-  const followTitle = noWebGL ? viewTitle : !actionShipment ? "No shipment in this option" : `Replay ${actionShipment.id} from dispatch with the camera on the truck (F)`;
-  const inspectTitle = !affected.length
-    ? mode === "compare" ? "Both sides ready every job on the same day" : `${OPTION_NAME[shownId]} readies no job sooner than waiting`
-    : "Highlight the bays that become parts-ready sooner (I)";
+  const followTitle = noWebGL ? viewTitle : !actionShipment ? "No shipment in this option" : `Replay ${actionShipment.id} from dispatch with the camera on the truck`;
+  const inspectTitle = !affected.length ? `${OPTION_NAME[shownId]} readies no job sooner than waiting` : "Highlight the bays that become parts-ready sooner";
 
   return (
-    <div className="lab">
-      {result ? <StatusStrip result={result} locName={locName} stale={res.loading} /> : <div className="lab-status placeholder" />}
+    <div className="lab ld">
+      {result ? <SituationStrip result={result} locName={locName} stale={res.loading} /> : <div className="ld-situation placeholder" />}
       <div className="lab-controls" role="group" aria-label="Scenario inputs">
         <label>
           Kit shipment delay
@@ -362,337 +321,142 @@ export default function DisruptionLab({ net, reducedMotion }: { net: Network; re
             {[0, 1, 2, 3].map((d) => <option key={d} value={d}>+{d}</option>)}
           </select>
         </label>
-        <button className="btn warn donor-btn" aria-pressed={inputs.donor_extra_job} disabled={!result} onClick={toggleDonor} data-testid="add-donor-repair"
-          title={!result ? "Waiting for the first run" : "Book one more repair at Cedar Hollow on day 4 (D)"}>
-          {inputs.donor_extra_job ? "Remove donor repair" : "Add donor repair"}<kbd>D</kbd>
+        <button className="btn" onClick={resetFixture} data-testid="load-interview">Reset to original fixture</button>
+        <button className="btn" onClick={async () => { const ok = await copyLink(); setCopied(ok); setTimeout(() => setCopied(null), 2500); }} data-testid="copy-link">
+          Copy link to this view
         </button>
-        <button className="btn" onClick={resetFixture} data-testid="load-interview" title="Reset to the original interview fixture (L)">
-          Reset to original fixture<kbd>L</kbd>
-        </button>
-        <span className="runline" data-testid="run-line" data-loading={String(res.loading)}>
-          {res.loading && <span className="badge delay" data-testid="updating">Updating</span>}
-          <span style={{ opacity: res.loading ? 0.55 : 1 }}>
-            {res.data ? <>{res.data.run.run_id}, inputs {res.data.run.input_hash}, engine {res.data.run.engine_version}</> : "Loading the interview fixture"}
-          </span>
-        </span>
+        <span className="small muted" aria-live="polite" data-testid="copy-status">{copied === true ? "Link copied" : copied === false ? "Copy failed: use the address bar" : ""}</span>
+        {res.loading && <span className="badge delay" data-testid="updating">Updating</span>}
+        <span className="badge demo">Portfolio demo: fictional sites, synthetic inputs</span>
       </div>
       {res.loading && <div className="loading-bar" aria-label="Loading" />}
-      <div className="lab-body">
-        <section className="lab-stage" aria-label="Network replay">
+      {res.error && (
+        <div className="error-box" role="alert">
+          <span>{res.error}</span>
+          <button className="btn" onClick={res.retry}>Retry</button>
+        </div>
+      )}
+      {result && (
+        <div className="ld-decision" style={{ opacity: res.loading ? 0.6 : 1 }}>
+          <div className="ld-left">
+            <RecommendationCard result={result} locName={locName} />
+            <DonorBlock result={result} locName={locName} onDonor={toggleDonor} loading={res.loading} />
+          </div>
+          <div className="ld-right">
+            <section className="block" aria-label="Recovery options">
+              <header>
+                <h3>Wait, transfer, or expedite: {result.deadline.group.replace(/^SC-PRR/, locName(result.snapshot.focus_location))}</h3>
+              </header>
+              <OptionsTable result={result} locName={locName} />
+              <p className="small ld-tradeoff" data-testid="pairwise">{tradeOffText(result, locName)}</p>
+              <WaitingCost result={result} loading={res.loading} onChange={setCost} />
+            </section>
+            <JobsTable result={result} />
+          </div>
+        </div>
+      )}
+
+      {result && opt && (
+        <section className="ld-replay" aria-label="Network replay">
           <div className="stage-bar">
-            <div className="seg" role="group" aria-label="View mode">
-              <button aria-pressed={mode === "single"} onClick={() => setMode("single")} data-testid="mode-single">One option</button>
-              <button aria-pressed={mode === "compare"} onClick={() => setMode("compare")} data-testid="mode-compare">Compare two<kbd>C</kbd></button>
-            </div>
-            {mode === "single" && result && (
-              <div className="seg" role="group" aria-label="Replay option">
-                {result.options.map((o, i) => (
-                  <button key={o.id} aria-pressed={optionId === o.id} onClick={() => changeOption(o.id)} data-testid={`option-${o.id}`}>
-                    <i className="sw" style={{ background: OPTION_COLOR[o.id] }} />{OPTION_NAME[o.id]}<kbd>{i + 1}</kbd>
-                  </button>
-                ))}
-              </div>
-            )}
-            {mode === "compare" && result && optA && optB && (
-              <>
-                {[0, 1].map((k) => (
-                  <label key={k} className="small">
-                    {k === 0 ? "A" : "B"}
-                    <select value={pair[k]} data-testid={`pair-${k === 0 ? "a" : "b"}`}
-                      onChange={(e) => { const p = [...pair] as [OptionId, OptionId]; p[k] = e.target.value as OptionId; setPair(p); setDiffDay(null); }}>
-                      {result.options.map((o) => <option key={o.id} value={o.id}>{OPTION_NAME[o.id]}</option>)}
-                    </select>
-                  </label>
-                ))}
-                <button className="btn primary" onClick={jumpFirstDifference} disabled={!diffs.length} data-testid="jump-difference"
-                  title={diffs.length ? "Pause both sides on the first day their decisions differ (J)" : "These two options make the same decisions"}>
-                  Jump to first decision difference<kbd>J</kbd>
+            <h3>Replay</h3>
+            <div className="seg" role="group" aria-label="Option shown in the replay">
+              {result.options.map((o) => (
+                <button key={o.id} aria-pressed={shownId === o.id} onClick={() => changeOption(o.id)} data-testid={`option-${o.id}`}>
+                  <i className="sw" style={{ background: OPTION_COLOR[o.id] }} />{OPTION_NAME[o.id]}{o.id === rec ? " (recommended)" : ""}
                 </button>
-                {readinessSplit !== null && (
-                  <button className="btn" onClick={() => tl.jump(readinessSplit)} data-testid="jump-readiness">
-                    Readiness differs: day {readinessSplit}
-                  </button>
-                )}
-              </>
-            )}
+              ))}
+            </div>
+            <p className="small ld-route" data-testid="route-line">{routeLine}</p>
           </div>
-          <div className="scene-wrap lab-scene" data-testid="scene" data-run={runId ?? ""} data-view={view} data-loading={String(res.loading)}>
-            {!result || !labModel || !fallbackModel ? (
-              <div className="empty">{res.error ? "" : "Loading the interview fixture"}</div>
-            ) : noWebGL ? (
-              <Fallback2D model={fallbackModel} t={tl.t} selected={facility} onSelect={setFacility} />
-            ) : (
-              <Suspense fallback={<div className="empty">Loading 3D view</div>}>
-                <LabScene model={labModel} locations={net.locations} view={view} viewNonce={viewNonce} reducedMotion={reducedMotion}
-                  onSelectBay={setSelectedBay} ariaLabel={`3D service network, ${OPTION_NAME[shownId]} replay, day ${tl.day}`} />
-              </Suspense>
-            )}
-            {result && (
-              <>
-                {mode === "compare" && optA && optB && (
-                  <div className="side-switch seg" role="group" aria-label="Side shown in the scene">
-                    {[optA, optB].map((o, k) => (
-                      <button key={o.id} aria-pressed={side === k} onClick={() => { setSide(k as 0 | 1); setFollowId(null); }} data-testid={`pane-${k === 0 ? "a" : "b"}`}>
-                        <i className="sw" style={{ background: OPTION_COLOR[o.id] }} />{k === 0 ? "A" : "B"}: {OPTION_NAME[o.id]}
-                        <span className="muted"> {baysAt(result, o, tl.day).filter((b) => b.status === "ready" || b.status === "done").length} ready</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="scene-tools" role="toolbar" aria-label="Camera and inspection">
-                  <div className="seg" role="group" aria-label="Camera view">
-                    {(["network", "service", "donor"] as LabView[]).map((v) => (
-                      <button key={v} aria-pressed={view === v && !followId} onClick={() => setView(v)} disabled={noWebGL} title={viewTitle} data-testid={`view-${v}`}>
-                        {VIEW_NAME[v]}
-                      </button>
-                    ))}
-                  </div>
-                  <button className="btn" aria-pressed={!!followId} onClick={() => (followId ? setFollowId(null) : followShipment())}
-                    disabled={noWebGL || !actionShipment} title={followTitle} data-testid="follow-shipment">
-                    {followId ? "Stop following" : "Follow shipment"}<kbd>F</kbd>
-                  </button>
-                  <button className="btn" aria-pressed={inspect} onClick={toggleInspect} disabled={!affected.length} title={inspectTitle} data-testid="inspect-jobs">
-                    Inspect affected jobs<kbd>I</kbd>
-                  </button>
-                  {noWebGL && <span className="badge delay" data-testid="fallback-badge">WebGL unavailable: 2D map</span>}
+          <div className="ld-replay-body">
+            <div className="scene-wrap lab-scene" data-testid="scene" data-run={runId ?? ""} data-view={view} data-loading={String(res.loading)}>
+              {!labModel || !fallbackModel ? (
+                <div className="empty">Loading the interview fixture</div>
+              ) : noWebGL ? (
+                <Fallback2D model={fallbackModel} t={tl.t} selected={facility} onSelect={setFacility} />
+              ) : (
+                <Suspense fallback={<div className="empty">Loading 3D view</div>}>
+                  <LabScene model={labModel} locations={net.locations} view={view} viewNonce={viewNonce} reducedMotion={reducedMotion}
+                    onSelectBay={setSelectedBay} ariaLabel={`3D service network, ${OPTION_NAME[shownId]} replay, day ${tl.day}`} />
+                </Suspense>
+              )}
+              <div className="scene-tools" role="toolbar" aria-label="Camera and inspection">
+                <div className="seg" role="group" aria-label="Camera view">
+                  {(["network", "service", "donor"] as LabView[]).map((v) => (
+                    <button key={v} aria-pressed={view === v && !followId} onClick={() => setView(v)} disabled={noWebGL} title={viewTitle} data-testid={`view-${v}`}>
+                      {VIEW_NAME[v]}
+                    </button>
+                  ))}
                 </div>
-                <p className="scene-caption" data-testid="scene-caption" aria-live="polite">{caption}</p>
-                <div className="legend">
-                  <span><i style={{ background: STATE_COLORS.actuator }} />Actuator</span>
-                  <span><i style={{ background: STATE_COLORS.kit }} />Mounting kit</span>
-                  <span><i className="ghost" style={{ borderColor: STATE_COLORS.short }} />Kit missing</span>
-                  <span><i style={{ background: STATE_COLORS.go }} />Parts-ready bay</span>
-                  <span><i style={{ background: STATE_COLORS.delay }} />Late shipment</span>
-                  <span><i style={{ background: STATE_COLORS.transfer }} />Transfer</span>
-                  <span><i style={{ background: STATE_COLORS.expedite }} />Expedite</span>
-                </div>
-                {res.loading && <div className="scene-updating" data-testid="scene-updating">Updating run</div>}
-                {facilityCard}
-              </>
-            )}
+                <button className="btn" aria-pressed={!!followId} onClick={() => (followId ? setFollowId(null) : followShipment())}
+                  disabled={noWebGL || !actionShipment} title={followTitle} data-testid="follow-shipment">
+                  {followId ? "Stop following" : "Follow shipment"}
+                </button>
+                <button className="btn" aria-pressed={inspect} onClick={toggleInspect} disabled={!affected.length} title={inspectTitle} data-testid="inspect-jobs">
+                  Highlight jobs ready sooner
+                </button>
+                {noWebGL && <span className="badge delay" data-testid="fallback-badge">WebGL unavailable: 2D map</span>}
+              </div>
+              <div className="legend">
+                <span><i style={{ background: STATE_COLORS.actuator }} />Actuator</span>
+                <span><i style={{ background: STATE_COLORS.kit }} />Mounting kit</span>
+                <span><i className="ghost" style={{ borderColor: STATE_COLORS.short }} />Kit missing</span>
+                <span><i style={{ background: STATE_COLORS.go }} />Parts-ready bay</span>
+                <span><i style={{ background: STATE_COLORS.delay }} />Late shipment</span>
+                <span><i style={{ background: STATE_COLORS.transfer }} />Transfer</span>
+                <span><i style={{ background: STATE_COLORS.expedite }} />Expedite</span>
+              </div>
+              {res.loading && <div className="scene-updating" data-testid="scene-updating">Updating run</div>}
+              {facilityCard}
+            </div>
+            <aside className="ld-snapshot" aria-label={`Selected day ${tl.day}`} data-testid="day-snapshot">
+              <h4>Selected replay day: close of day {tl.day}</h4>
+              <p className="small muted">{OPTION_NAME[shownId]}. The comparison above stays fixed at day {result.deadline.day} and the full run.</p>
+              <dl>
+                <dt>Prairie Ridge jobs parts-ready</dt><dd data-testid="ready-count"><b>{readyCount}</b> of {bays.length}</dd>
+                <dt>{KPI.overdue_at_close.label}</dt><dd data-testid="snap-overdue">{point?.waiting ?? 0}</dd>
+                <dt>Kits on the Prairie Ridge shelf</dt><dd>{point?.on_hand ?? 0} free, {point?.reserved ?? 0} reserved</dd>
+                <dt>Waiting job-days accrued so far</dt><dd data-testid="snap-jobdays">{point?.job_days ?? 0}</dd>
+              </dl>
+              <p className="small" data-testid="scene-caption">
+                <b>On the road:</b> {moving.length ? moving.map((s) => `${s.qty} kits from ${locName(s.source)}${s.delayed ? " (late)" : ""}, arriving day ${s.eta}`).join("; ") : "no kit shipment"}.
+              </p>
+              <BayBoard rows={[{ key: opt.id, label: OPTION_NAME[opt.id], color: OPTION_COLOR[opt.id], bays, primary: true }]} selected={selectedBay}
+                highlighted={inspect ? affected : []} day={tl.day}
+                onSelect={(id) => { setSelectedBay(id); if (id && view === "network") setView("service"); }} />
+              {selectedBay && (
+                <JobTrace result={result} jobId={selectedBay} shown={shownId} day={tl.day}
+                  onShowSources={() => setView("network")} onClose={() => setSelectedBay(null)} />
+              )}
+            </aside>
           </div>
-          {result && (
-            <BayBoard rows={boardRows} selected={selectedBay} highlighted={inspect ? affected : []} day={tl.day}
-              onSelect={(id) => { setSelectedBay(id); if (id && view === "network") setView("service"); }} />
-          )}
-          {result && (
-            <Timeline tl={tl} horizon={horizon} lanes={lanes}
-              differences={mode === "compare" ? diffs : undefined}
-              onDifference={(d) => { setDiffDay(d); tl.jump(d); }} />
-          )}
-          {result && <div className="tl-foot">{MARKER_LEGEND}</div>}
-          <div className="stage-detail">
-            {mode === "compare" && sides && result && (
-              <>
-                <CompareNumbers sides={sides} day={tl.day} costPerJobDay={result.inputs.job_day_cost} />
-                {detail ? (
-                  <DifferencePanel detail={detail} labels={[sides[0].label, sides[1].label]} colors={[sides[0].color, sides[1].color]}
-                    title={`${sides[0].label} and ${sides[1].label} first differ on day ${detail.day}`} />
-                ) : (
-                  <p className="small muted hint">Press Jump to first decision difference to see what each option knew, chose, and caused.</p>
-                )}
-              </>
-            )}
-            {mode === "single" && opt && <EventLog events={opt.events} t={tl.t} locName={locName} />}
+          <Timeline tl={tl} horizon={horizon} milestones={milestones} />
+          <div className="ld-foot">
+            <details data-testid="event-log">
+              <summary>Event log, {OPTION_NAME[shownId].toLowerCase()} replay</summary>
+              <EventLog events={opt.events} t={tl.t} locName={locName} />
+            </details>
+            <details data-testid="data-methods">
+              <summary>Data and methods</summary>
+              <div className="ld-methods small">
+                <p data-testid="run-line" data-loading={String(res.loading)}>
+                  Run {res.data?.run.run_id}, inputs hash {res.data?.run.input_hash}, engine {res.data?.run.engine_version}. Scenario {result.scenario_name}, {result.inputs.horizon_days} simulated days (day 0 through day {horizon}).
+                </p>
+                <p>Every location, part, job, and shipment is fictional and every input is synthetic. This is an independent portfolio project and makes no claim about any company's systems, data, or policies.</p>
+                <p><b>Ranking rule.</b> {result.ranking.rule}</p>
+                <p><b>Decision deadline.</b> Day {result.deadline.day}: the {result.deadline.basis}. Group: {result.deadline.group}, {result.deadline.group_size} jobs.</p>
+                <dl className="ld-defs">
+                  {["parts_ready", "need_date", "waiting_job_days", "overdue_at_close", "added_freight", "decision_cost", "transferable", "jobs_sooner", "donor_job_days"].map((k) => (
+                    <div key={k}><dt>{KPI[k].label}</dt><dd>{KPI[k].definition}</dd></div>
+                  ))}
+                </dl>
+                <ExplainPanel runId={res.data?.run.run_id ?? ""} />
+              </div>
+            </details>
           </div>
         </section>
-        <aside className="dock" aria-label="Decision panel">
-          {res.error && (
-            <div className="error-box" role="alert">
-              <span>{res.error}</span>
-              <button className="btn" onClick={res.retry}>Retry</button>
-            </div>
-          )}
-          {result && selectedBay && (
-            <JobTrace result={result} jobId={selectedBay} shown={shownId} day={tl.day}
-              onShowSources={() => setView("network")} onClose={() => setSelectedBay(null)} />
-          )}
-          {result && res.data && (
-            <LabDock env={res.data} result={result} optionId={mode === "single" ? optionId : null} setOptionId={changeOption}
-              day={tl.day} locName={locName} onDonor={toggleDonor} onCost={setCost} loading={res.loading} />
-          )}
-        </aside>
-      </div>
+      )}
     </div>
-  );
-}
-
-function StatusStrip({ result, locName, stale }: { result: InterviewResult; locName: (id: string) => string; stale: boolean }) {
-  const s = result.snapshot;
-  const d = s.delayed_shipment;
-  const wait = result.options.find((o) => o.id === "wait")!;
-  const t = result.options.find((o) => o.id === "transfer")!;
-  const e = result.options.find((o) => o.id === "expedite")!;
-  const missing = s.focus_jobs - s.jobs_parts_ready_day0;
-  const change = result.donor_capacity_change;
-  return (
-    <div className="lab-status" style={{ opacity: stale ? 0.6 : 1 }} aria-label="Situation on day 0">
-      <div className="status-cell late" data-testid="status-late">
-        <span className="k">Late route</span>
-        <b>Trinity DC to {locName(s.focus_location)}</b>
-        <span>{d.id}, {d.qty} mounting kits: due day {d.original_eta_day}, now day {d.eta_day}{d.delay_days ? ` (${d.delay_days} days late)` : ""}</span>
-      </div>
-      <div className="status-cell short" data-testid="status-missing">
-        <span className="k">Jobs missing parts</span>
-        <b>{missing} of {s.focus_jobs} jobs</b>
-        <span>{s.actuators_on_hand} actuators and {s.kits_on_hand} kit on the shelf, so {s.jobs_parts_ready_day0} job is parts-ready</span>
-      </div>
-      <div className="status-cell act" data-testid="status-options">
-        <span className="k">Planner can</span>
-        <b>Wait, transfer {t.action.qty}, or expedite {e.action.qty}</b>
-        <span>
-          <span className="donor-pill-inline" data-testid="donor-pill">
-            {locName(result.donor_capacity.donor)} can transfer {change && <s>{change.before_qty}</s>} <b className={change ? "changed" : ""}>{result.donor_capacity.feasible_qty}</b> kits
-          </span>
-          . Waiting costs {wait.metrics.job_days_waiting} job-days.
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function LabDock({ env, result, optionId, setOptionId, day, locName, onDonor, onCost, loading }: {
-  env: Envelope<InterviewResult>;
-  result: InterviewResult;
-  optionId: OptionId | null;
-  setOptionId: (o: OptionId) => void;
-  day: number;
-  locName: (id: string) => string;
-  onDonor: () => void;
-  onCost: (c: number) => void;
-  loading: boolean;
-}) {
-  const cap = result.donor_capacity;
-  const change = result.donor_capacity_change;
-  const rec = result.ranking.recommended as OptionId;
-  const shown = result.options.find((o) => o.id === (optionId ?? rec))!;
-  const focusJobs = shown.jobs.filter((j) => j.location === result.snapshot.focus_location);
-  const readyNow = focusJobs.filter((j) => j.ready_day !== null && j.ready_day <= day).length;
-  const pw = result.ranking.pairwise;
-  const cost = result.inputs.job_day_cost;
-  const sourceName = (o: OptionResult) => (o.action.source ? locName(o.action.source) : "none");
-  return (
-    <>
-      <section className="block decision" aria-label="Recovery options">
-        <header>
-          <h3>Wait, transfer, or expedite</h3>
-          <span className="small muted">At {money(cost, Number.isInteger(cost) ? 0 : 2)} per waiting job-day</span>
-        </header>
-        <table className="cmp options" data-testid="options-table">
-          <thead>
-            <tr>
-              <th />
-              {result.options.map((o) => (
-                <th key={o.id} className={`${o.id === rec ? "rec" : ""}${optionId === o.id ? " shown" : ""}`}>
-                  <button className="col-btn" onClick={() => setOptionId(o.id)} aria-pressed={optionId === o.id}>
-                    <i className="sw" style={{ background: OPTION_COLOR[o.id] }} />{OPTION_NAME[o.id]}
-                  </button>
-                  {o.id === rec && <div className="badge go">recommended</div>}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td>Kits sent</td>{result.options.map((o) => <td key={o.id} data-testid={`qty-${o.id}`}>{o.action.qty}</td>)}</tr>
-            <tr><td>From</td>{result.options.map((o) => <td key={o.id}>{o.id === "wait" ? "" : sourceName(o)}</td>)}</tr>
-            <tr><td>Arrive</td>{result.options.map((o) => <td key={o.id} data-testid={`eta-${o.id}`}>day {o.action.eta_day ?? result.snapshot.delayed_shipment.eta_day}</td>)}</tr>
-            <tr><td>Added freight</td>{result.options.map((o) => <td key={o.id} data-testid={`freight-${o.id}`}>{money(o.incremental_freight_vs_wait)}</td>)}</tr>
-            <tr><td>Jobs ready sooner</td>{result.options.map((o) => <td key={o.id} data-testid={`earlier-${o.id}`}><b>{o.jobs_ready_earlier_count}</b></td>)}</tr>
-            <tr><td>Waiting job-days</td>{result.options.map((o) => <td key={o.id} data-testid={`jobdays-${o.id}`}>{o.metrics.job_days_waiting}</td>)}</tr>
-            <tr><td>Job-days avoided</td>{result.options.map((o) => <td key={o.id} data-testid={`avoided-${o.id}`}>{o.job_days_avoided}</td>)}</tr>
-            <tr><td>Donor kits left</td>{result.options.map((o) => <td key={o.id}>{o.donor_kits_after_day0}</td>)}</tr>
-            <tr><td>Donor jobs short (days)</td>{result.options.map((o) => <td key={o.id}>{o.metrics.donor_shortage_job_days}</td>)}</tr>
-            <tr className="score-row">
-              <td>Score<div className="muted arith">freight + {+cost.toFixed(4)} × job-days</div></td>
-              {result.options.map((o) => (
-                <td key={o.id} data-testid={`score-${o.id}`}><b>{o.score.toLocaleString()}</b><div className="muted arith">{o.score_arithmetic.replace(/ x /g, " × ").split(" = ")[0]}</div></td>
-              ))}
-            </tr>
-          </tbody>
-        </table>
-        {pw && (
-          <p className="small" data-testid="pairwise">
-            Expedite costs <b>{money(pw.extra_freight_expedite_vs_transfer)}</b> more than transfer. That buys {pw.extra_jobs_ready_earlier} more
-            jobs ready on day 1 and {pw.extra_job_days_avoided} fewer waiting job-days
-            {pw.break_even_job_day_cost !== null && <>, so it pays off above <b>{money(pw.break_even_job_day_cost, 2)}</b> per job-day</>}.
-          </p>
-        )}
-        <WaitingCost result={result} loading={loading} onChange={onCost} />
-        <div className={`note ${result.ranking.tied?.length ? "tie" : "go"}`} data-testid="recommendation">{result.ranking.reason}</div>
-        {change && (
-          <div className="note warn" data-testid="recommendation-change">
-            <b>Donor repair {change.added_job} changed the answer.</b> Transfer went from {change.before.transfer.score_arithmetic} to{" "}
-            {result.options.find((o) => o.id === "transfer")!.score_arithmetic}. Break-even fell from {money(change.before_break_even ?? 0, 2)} to{" "}
-            {money(pw?.break_even_job_day_cost ?? 0, 2)}, so the recommendation moved from {OPTION_NAME[change.before_recommended as OptionId]} to{" "}
-            {OPTION_NAME[change.after_recommended as OptionId]}.
-          </div>
-        )}
-      </section>
-
-      <section className="block" aria-label="Donor capacity" data-testid="donor-capacity">
-        <header>
-          <h3>What {locName(cap.donor)} can transfer</h3>
-          <button className="btn warn small-btn" aria-pressed={result.inputs.donor_extra_job} onClick={onDonor} data-testid="add-donor-repair-dock">
-            {result.inputs.donor_extra_job ? "Remove donor repair" : "Add donor repair"}
-          </button>
-        </header>
-        <div className="capacity">
-          <span>Unreserved kits on the shelf</span><span className="num">{cap.unreserved_on_hand}</span>
-          <span>Committed to its own repairs through day {cap.window_end_day}</span>
-          <span className={`num${change ? " changed" : ""}`}>minus {cap.committed_qty}{change && <s className="was">{change.before_committed}</s>}</span>
-          <span>Protected reserve</span><span className="num">minus {cap.protected_qty}</span>
-          <span className="total">Can transfer now</span>
-          <span className="total num" data-testid="donor-feasible">{change && <s className="was">{change.before_qty}</s>}{cap.feasible_qty} kits</span>
-        </div>
-        <ul className="commitments small">
-          {cap.commitments.map((c) => (
-            <li key={c.job_id} className={change && c.job_id === change.added_job ? "added" : ""}>
-              {c.job_id}, day {c.requested_day}: {c.qty} kit{c.qty > 1 ? "s" : ""}{change && c.job_id === change.added_job ? " (added)" : ""}
-            </li>
-          ))}
-        </ul>
-        {change && (
-          <div className="note warn" data-testid="donor-change">
-            Adding {change.added_job} on day {change.added_job_day} raised commitments from {change.before_committed} to {change.after_committed},
-            so the transferable quantity fell from {change.before_qty} to {change.after_qty}: {cap.formula}.
-          </div>
-        )}
-      </section>
-
-      <section className="block" aria-label="Job readiness">
-        <header>
-          <h3>Prairie Ridge jobs, day {day}</h3>
-          <span className="small" data-testid="ready-count"><b>{readyNow}</b> of {focusJobs.length} jobs parts-ready ({OPTION_NAME[shown.id].toLowerCase()})</span>
-        </header>
-        <table className="cmp jobs">
-          <thead><tr><th>Job</th>{result.options.map((o) => <th key={o.id}>{OPTION_NAME[o.id]}</th>)}</tr></thead>
-          <tbody>
-            {result.options[0].jobs.filter((j) => j.location === result.snapshot.focus_location).map((j) => (
-              <tr key={j.id}>
-                <td>{j.id}</td>
-                {result.options.map((o) => {
-                  const jj = o.jobs.find((x) => x.id === j.id)!;
-                  const ready = jj.ready_day !== null && jj.ready_day <= day;
-                  return (
-                    <td key={o.id} className={ready ? "ready" : "waiting"}>
-                      {jj.ready_day === null ? "not ready" : `day ${jj.ready_day}`}
-                      {jj.waiting_days ? <span className="muted"> ({jj.waiting_days}d late)</span> : null}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="small muted">
-          Parts-ready means the actuator and the kit are both reserved for the job. On-time parts-ready:{" "}
-          {result.options.map((o) => `${OPTION_NAME[o.id]} ${pct(o.metrics.parts_ready_rate)}`).join(", ")}.
-          Technician capacity and repair completion are outside this measure.
-        </p>
-      </section>
-
-      <ExplainPanel runId={env.run.run_id} />
-      <details className="small rule"><summary>Ranking rule</summary><p>{result.ranking.rule}</p></details>
-    </>
   );
 }

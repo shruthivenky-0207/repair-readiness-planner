@@ -87,43 +87,53 @@ export function CompareStage({ sides, tl, reducedMotion, preset, setPreset, nonc
   );
 }
 
-/** Current-day state next to full-run totals, with the difference spelled out by measure. */
-export function CompareNumbers({ sides, day, costPerJobDay }: { sides: [CompareSide, CompareSide]; day: number; costPerJobDay: number }) {
+/** Readable difference of b against a: "$85 lower", "2 more", "Same". */
+export function versus(a: number, b: number, fmt: (v: number) => string, nouns: [string, string] = ["lower", "higher"]): { text: string; better: boolean | null } {
+  const d = Math.round((b - a) * 100) / 100;
+  if (Math.abs(d) < 0.005) return { text: "Same", better: null };
+  return { text: `${fmt(Math.abs(d))} ${d < 0 ? nouns[0] : nouns[1]}`, better: d < 0 };
+}
+
+/** Selected-day state next to full-run totals. Each block names its scope; the last column names the comparison. */
+export function CompareNumbers({ sides, day, costPerJobDay, lastDay, costLabel = "Modeled decision cost" }: {
+  sides: [CompareSide, CompareSide]; day: number; costPerJobDay: number; lastDay?: number; costLabel?: string;
+}) {
   const [a, b] = sides;
   const pa = a.series[Math.min(day, a.series.length - 1)], pb = b.series[Math.min(day, b.series.length - 1)];
   const ea = a.series[a.series.length - 1], eb = b.series[b.series.length - 1];
-  const diff = (x: number, y: number, f: (v: number) => string, lowerBetter: boolean) => {
-    const d = y - x;
-    if (Math.abs(d) < 1e-9) return <span className="muted">same</span>;
-    const good = lowerBetter ? d < 0 : d > 0;
-    return <span className={good ? "pos" : "neg"}>{d > 0 ? "+" : "-"}{f(Math.abs(d))}</span>;
+  const end = lastDay ?? ea.day;
+  const cell = (x: number, y: number, f: (v: number) => string, lowerBetter: boolean, nouns: [string, string]) => {
+    const v = versus(x, y, f, nouns);
+    const good = v.better === null ? null : lowerBetter ? v.better : !v.better;
+    return <span className={good === null ? "muted" : good ? "pos" : "neg"}>{v.text}</span>;
   };
-  const rows: [string, (p: SeriesPoint) => number, (v: number) => string, boolean][] = [
-    ["Jobs parts-ready so far", (p) => p.parts_ready, (v) => num(v), false],
-    ["Jobs waiting past their date", (p) => p.waiting, (v) => num(v), true],
-    ["Waiting job-days so far", (p) => p.job_days, (v) => num(v), true],
-    ["Freight so far", (p) => p.freight, (v) => money(v), true],
+  const rows: [string, (p: SeriesPoint) => number, (v: number) => string, boolean, [string, string]][] = [
+    ["Jobs parts-ready so far", (p) => p.parts_ready, (v) => num(v), false, ["fewer", "more"]],
+    ["Overdue jobs at close", (p) => p.waiting, (v) => num(v), true, ["fewer", "more"]],
+    ["Waiting job-days so far", (p) => p.job_days, (v) => num(v), true, ["fewer", "more"]],
+    ["Total simulated freight so far", (p) => p.freight, (v) => money(v), true, ["lower", "higher"]],
   ];
+  const vsLabel = `${b.label} vs ${a.label}`;
   return (
     <table className="cmp compare-table" data-testid="compare-numbers">
       <thead>
-        <tr><th /><th><i className="sw" style={{ background: a.color }} />{a.label}</th><th><i className="sw" style={{ background: b.color }} />{b.label}</th><th>Right minus left</th></tr>
+        <tr><th /><th><i className="sw" style={{ background: a.color }} />{a.label}</th><th><i className="sw" style={{ background: b.color }} />{b.label}</th><th>{vsLabel}</th></tr>
       </thead>
       <tbody>
-        <tr className="group"><td colSpan={4}>On day {day}</td></tr>
-        {rows.map(([label, f, fmt, low]) => (
+        <tr className="group"><td colSpan={4}>Selected replay day: close of day {day}</td></tr>
+        {rows.map(([label, f, fmt, low, nouns]) => (
           <tr key={label} data-testid={`day-${label.split(" ")[0].toLowerCase()}-${label.split(" ")[1]}`}>
-            <td>{label}</td><td>{fmt(f(pa))}</td><td>{fmt(f(pb))}</td><td>{diff(f(pa), f(pb), fmt, low)}</td>
+            <td>{label}</td><td>{fmt(f(pa))}</td><td>{fmt(f(pb))}</td><td>{cell(f(pa), f(pb), fmt, low, nouns)}</td>
           </tr>
         ))}
-        <tr className="group"><td colSpan={4}>Full run, through day {ea.day}</td></tr>
-        <tr><td>Waiting job-days</td><td>{num(ea.job_days)}</td><td>{num(eb.job_days)}</td><td>{diff(ea.job_days, eb.job_days, (v) => num(v), true)}</td></tr>
-        <tr><td>Freight</td><td>{money(ea.freight)}</td><td>{money(eb.freight)}</td><td>{diff(ea.freight, eb.freight, (v) => money(v), true)}</td></tr>
+        <tr className="group"><td colSpan={4}>Full run, day 0 through day {end}</td></tr>
+        <tr><td>Waiting job-days</td><td>{num(ea.job_days)}</td><td>{num(eb.job_days)}</td><td>{cell(ea.job_days, eb.job_days, (v) => num(v), true, ["fewer", "more"])}</td></tr>
+        <tr><td>Total simulated freight</td><td>{money(ea.freight)}</td><td>{money(eb.freight)}</td><td>{cell(ea.freight, eb.freight, (v) => money(v), true, ["lower", "higher"])}</td></tr>
         <tr data-testid="full-run-cost">
-          <td>Modeled cost<div className="muted small">job-day at {money(costPerJobDay)}</div></td>
+          <td>{costLabel}<div className="muted small">waiting job-day at {money(costPerJobDay)}</div></td>
           <td>{money(a.modeledCost)}<div className="muted small">{a.costNote}</div></td>
           <td>{money(b.modeledCost)}<div className="muted small">{b.costNote}</div></td>
-          <td>{diff(a.modeledCost, b.modeledCost, (v) => money(v), true)}</td>
+          <td>{cell(a.modeledCost, b.modeledCost, (v) => money(v), true, ["lower", "higher"])}</td>
         </tr>
       </tbody>
     </table>
@@ -186,7 +196,7 @@ function Side({ label, color, d, other }: { label: string; color: string; d: Dif
           <div><dt>Jobs became parts-ready</dt><dd>{d.outcome.parts_ready_added}</dd></div>
           <div className={d.outcome.job_days_added !== other.outcome.job_days_added ? "changed" : ""}><dt>Waiting job-days added</dt><dd data-testid="diff-jobdays">{d.outcome.job_days_added}</dd></div>
           <div className={d.outcome.freight_added !== other.outcome.freight_added ? "changed" : ""}><dt>Freight spent</dt><dd>{money(d.outcome.freight_added)}</dd></div>
-          <div><dt>Still waiting at the end</dt><dd>{d.outcome.waiting_at_end}</dd></div>
+          <div><dt>Overdue at close of day {d.outcome.through_day}</dt><dd>{d.outcome.waiting_at_end}</dd></div>
         </dl>
       </div>
     </div>

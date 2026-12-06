@@ -135,19 +135,28 @@ export interface OptionResult {
   metrics: {
     freight: number;
     job_days_waiting: number;
-    parts_ready_rate: number;
+    /** null when no jobs are due in the window. */
+    parts_ready_rate: number | null;
     unresolved_backlog: number;
     donor_shortage_job_days: number;
+    jobs_due: number;
+    on_time_jobs: number;
+    overdue_at_close: number;
+    donor_jobs: number;
     focus_inventory_value_end: number;
     focus_kits_on_hand_end: number;
   };
   score: number;
-  score_breakdown: { freight: number; job_day_cost: number; job_days: number };
+  score_breakdown: { freight: number; job_day_cost: number; job_days: number; focus_job_days: number; donor_job_days: number; penalty: number };
+  by_deadline: { day: number; ready: number; of: number; missing: number; ready_jobs: string[]; missing_jobs: { id: string; ready_day: number | null }[] };
+  donor_job_days_added_vs_wait: number;
+  donor_jobs_delayed_vs_wait: string[];
   jobs: {
     id: string;
     location: string;
     label: string;
     requested_day: number;
+    need_day: number;
     ready_day: number | null;
     completed_day: number | null;
     waiting_days: number;
@@ -258,6 +267,10 @@ export interface InterviewResult {
     recommended: string;
     reason: string;
     pairwise: {
+      /** The cheaper-freight option expedite is compared against: transfer when feasible, otherwise wait. */
+      base: "transfer" | "wait";
+      status: "ok" | "no_threshold" | "no_feasible_expedite";
+      no_feasible_transfer: boolean;
       extra_freight_expedite_vs_transfer: number;
       extra_job_days_avoided: number;
       extra_jobs_ready_earlier: number;
@@ -268,6 +281,8 @@ export interface InterviewResult {
     /** Option ids whose scores tie for the lowest; empty when one option is strictly cheapest. */
     tied: string[];
   };
+  deadline: { day: number; group: string; group_size: number; basis: string };
+  definitions?: Record<string, string>;
 }
 
 export interface InterviewRequest {
@@ -373,12 +388,12 @@ export interface ReplenResult {
   orders: ReplenPlan[];
   decisions: ReplenPlan[];
   shipments: { id: string; source: string; destination: string; dispatch: number; eta: number; qty: number; part: string; delayed: boolean; mode: string; route: string }[];
-  metrics: { jobs: number; job_days_waiting: number; parts_ready_rate: number; unresolved_backlog: number; freight: number; avg_on_hand_units: number; avg_on_hand_value: number; orders: number };
+  metrics: { jobs: number; job_days_waiting: number; parts_ready_rate: number | null; unresolved_backlog: number; freight: number; avg_on_hand_units: number; avg_on_hand_value: number; orders: number };
   rules: Record<string, string>;
 }
 
-export interface Stat { mean: number; sd: number; ci95: number; median: number; p90: number }
-export type MetricName = "total_cost" | "job_days" | "parts_ready_rate" | "freight" | "holding_cost" | "avg_inventory_value" | "donor_shortage_job_days" | "unresolved_backlog";
+export interface Stat { mean: number; sd: number; ci95: number; median: number; p90: number; n?: number; /** 95% interval ends, from unrounded values */ lo?: number | null; hi?: number | null }
+export type MetricName = "total_cost" | "job_days" | "parts_ready_rate" | "freight" | "holding_cost" | "avg_inventory_value" | "donor_shortage_job_days" | "unresolved_backlog" | "overdue_at_close" | "ended_with_overdue";
 export type PolicyName = "fixed_minmax" | "adaptive_rule" | "rolling_horizon" | "q_learning";
 
 export type DatasetName = "synthetic" | "external";
@@ -388,7 +403,10 @@ export interface DatasetBlock {
   summary: Record<PolicyName, Record<MetricName, Stat>>;
   cost_parts_mean: Record<PolicyName, { waiting: number; freight: number; holding: number; donor: number }>;
   ranking_by_mean_cost: PolicyName[];
-  paired_differences: Record<string, Record<MetricName, Stat> & { a_better_cost_share: number }>;
+  paired_differences: Record<string, Record<MetricName, Stat> & { a_better_cost_share: number; outcomes: PairOutcomes }>;
+  service: Record<PolicyName, { jobs: number; jobs_due: number; on_time_jobs: number; scenarios_with_jobs_due: number; scenarios_ending_overdue: number; pooled_on_time_rate: number | null }>;
+  ci_method: string;
+  pair_examples: Record<string, { largest_loss: { seed: number; gap: number } | null; largest_win: { seed: number; gap: number } | null }>;
   by_condition: Record<string, { scenarios: number } & Record<PolicyName, Record<string, number>>>;
   normal_vs_disrupted: Record<string, { scenarios: number } & Record<PolicyName, number | null>>;
   job_day_sensitivity: { job_day_cost: number; mean_cost: Record<PolicyName, number>; ranking: PolicyName[] }[];
@@ -401,6 +419,9 @@ export interface DatasetBlock {
   };
   held_out_seed_list: number[];
 }
+
+/** Paired keys read "a - b"; a_lower counts scenarios where a cost less. */
+export interface PairOutcomes { a_lower: number; tie: number; b_lower: number; scenarios: number; tie_rule: string }
 
 export interface Lifecycle {
   dataset: DatasetName;
@@ -468,8 +489,16 @@ export interface BenchRow {
   policy: PolicyName;
   conditions: string[];
   job_days: number;
-  parts_ready_rate: number;
+  parts_ready_rate: number | null;
   freight: number;
+  focus_freight?: number;
+  kit_days?: number;
+  holding_cost?: number;
+  jobs?: number;
+  jobs_due?: number;
+  on_time_jobs?: number;
+  overdue_at_close?: number;
+  cost_parts?: { waiting: number; freight: number; holding: number; donor: number };
   avg_inventory_value: number;
   donor_shortage_job_days: number;
   unresolved_backlog: number;
@@ -507,6 +536,8 @@ export interface CompareResponse {
   markers: { a: Marker[]; b: Marker[] };
   totals: { a: { job_days: number; freight: number; parts_ready: number }; b: { job_days: number; freight: number; parts_ready: number } };
   benchmark_id: string;
+  weights: { job_day: number; freight: number; holding_per_kit_day: number; donor_job_day: number };
+  horizon_days: number;
 }
 
 /* ---------- opening stock, network model (ABC rule versus CP-SAT) ---------- */

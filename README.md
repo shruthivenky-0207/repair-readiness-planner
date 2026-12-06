@@ -11,7 +11,7 @@ It answers four planning questions for a new service center:
 
 This is an independent portfolio project. It is not affiliated with Tesla and makes no claims about Tesla's systems, data, or policies. Facilities, parts, costs, jobs, and disruptions are synthetic. One benchmark mode borrows the month-to-month shape of demand from a public dataset, described under [External data](#external-data).
 
-![Disruption Lab: Prairie Ridge bays with job J3 selected and its kit traced to each source](docs/screenshots/disruption-lab.png)
+![Disruption Lab first screen: the late shipment, 5 of 6 jobs blocked, the transfer recommendation, and the wait, transfer, expedite comparison](docs/screenshots/disruption-lab.png)
 
 A repair is **parts-ready** when every part in its kit is reserved for it. The simulator reserves the whole kit in one operation, so a job holds all of its parts or none, and two jobs never claim the same unit.
 
@@ -52,48 +52,56 @@ curl -s http://localhost:5173/api/health
 
 ## 90-second walkthrough
 
-1. Open http://localhost:5173. **Network and Disruption Lab** opens on the interview scenario in the **Network** view: Trinity DC, Cedar Hollow, and Prairie Ridge, with the late Trinity DC road drawn in amber. The top strip says shipment SH-1001 (5 mounting kits) moved from day 2 to day 7, **5 of 6 jobs** are missing parts, and the planner can wait, transfer 3, or expedite 5.
-2. Click bay **J3** in the bay board under the scene. The camera moves to the **Service center** view: six bays, one parts-ready (green, kit on the pedestal) and five waiting (crimson, missing kit drawn as an outline). The **J3** trace in the panel lists each kit source: SH-1001 due day 2, now day 7; 3 kits from Cedar Hollow arriving day 1; 5 kits from Trinity DC arriving day 1. Click **Show kit sources on the map** to see both roads highlighted.
-3. Click **Follow shipment** (F). The camera rides the Cedar Hollow truck from dispatch and pauses on day 1, when J2, J3, and J4 turn parts-ready. Bays change only on the day the simulator records the full kit reservation.
-4. Read the decision table on the right. Each score is arithmetic: wait `0 + 15 x 30 = 450`, transfer `45 + 15 x 12 = 225`, expedite `240 + 15 x 0 = 240`. Click **Break-even $16.25** under **Cost of one waiting job-day**: the panel shows **Tie. Transfer and Expedite both score 240**. Click **$15** to go back.
-5. Click **Compare two** (C), then **Jump to first decision difference** (J). Both sides pause on day 0 on one shared timeline. **A: Transfer** and **B: Expedite** switch the scene; both bay rows stay visible. **Inspect affected jobs** (I) outlines J5 and J6, the two bays expedite readies sooner than transfer.
-6. Click **Add donor repair** (D). The camera moves to Cedar Hollow, one more kit on the rack turns committed, and the label reads `6 on hand − 3 committed − 1 protected = 2 transferable`. Transfer now sends 2 kits and scores `45 + 15 x 18 = 315`, break-even falls to **$10.83**, and the recommendation moves to **Expedite**.
-7. Click **Reset to original fixture** (L). Playback stops on day 0 with the original inputs. Then open **Policy Benchmark** and click **Replay the loss case at its costliest decision**: rolling horizon's worst scenario opens on day 41, where it orders 10 and expedites 8 kits.
+**Planner: one shipment, one decision today.**
+
+1. Open http://localhost:5173. **Network and Disruption Lab** opens on the decision, not the map. The top strip says SH-1001 (5 mounting kits) is 5 days late, due day 2 and now day 7; **5 of 6 jobs** at Prairie Ridge are missing parts; and kits are needed by **day 1**, the earliest day a recovery shipment can arrive.
+2. Read the recommendation: **Transfer 3 kits from Cedar Hollow.** Prairie Ridge has 1 of 6 jobs parts-ready today. The transfer gets 4 of 6 parts-ready by day 1; PRR-J5 and PRR-J6 wait until day 7. Cedar Hollow has 6 unreserved, 2 committed in the window, and 1 protected, so 3 are transferable.
+3. Read the comparison beside it. Jobs parts-ready by day 1: 1, 4, and 6 of 6. Waiting job-days: 30, 12, 0. Added freight $0, $45, $240 and waiting penalty $450, $180, $0 are listed separately, then summed into the modeled decision cost: **$450, $225, $240**. The sentence underneath says expedite spends $195 more freight, readies 2 more jobs by day 1, avoids 12 more job-days, costs $15 more at $15 per job-day, and ties at **$16.25**. Click **Break-even $16.25**: the tie goes to transfer, the lower-freight option. Click **$15** to go back.
+4. Click **Add donor repair** next to the Cedar Hollow breakdown. Committed kits go from 2 to 3, so transferable kits fall from 3 to 2. With 2 kits, transfer readies 3 of 6 by day 1 and costs $315, so **Expedite 5 kits from Trinity DC** ($240) becomes the recommendation, and the note says why. Click **Remove donor repair**.
+5. Scroll to **Replay**. The route line states what the selected option ships, where, and when, and which bays it changes. Drag the scrubber or click a milestone (**Day 0 Dispatch**, **Day 1 Arrival**, **Day 1 Parts-ready**): the selected-day panel updates, while the comparison above stays fixed at day 1 and the full run. Click bay **PRR-J3** to trace its kit to each source. **Copy link to this view** reproduces the inputs, option, and day.
+
+**Leadership: which replenishment policy to run.**
+
+6. Open **Policy Benchmark**. The scorecard covers 300 held-out scenarios against a named baseline (Adaptive + rule, selectable). It shows the policy with the lowest observed mean modeled operating cost, the paired difference with its 95% interval, lower/tie/higher counts, on-time rate with the job counts behind it, waiting job-days with the 90th percentile, scenarios ending with overdue jobs, Cedar Hollow impact, and a cost breakdown that sums to the mean.
+7. Click **Replay the costliest loss**. The selected 60-day scenario reconciles each policy's cost into waiting, freight, holding, and donor charges, then shows the first day the two policies decided differently: what each could see, what was feasible, what it chose, and what followed. The replay day below has one map with a policy toggle.
 
 ## Before and after this revision
 
 | Before | After |
 | --- | --- |
-| ![Earlier Disruption Lab: network scene with stock pillars](docs/screenshots/before-disruption-lab.png) | ![Disruption Lab with repair bays and the kit trace](docs/screenshots/disruption-lab.png) |
+| ![Earlier Disruption Lab: network scene first, decision in a side panel](docs/screenshots/before-disruption-lab.png) | ![Disruption Lab with the recommendation and comparison first](docs/screenshots/disruption-lab.png) |
 
-The earlier Lab drew stock as pillars on a network map. The redesign draws the repair bays themselves, so the 3-to-2 donor change, the parts-ready count, and the late shipment show up in the scene, not only in the table.
+The earlier Lab opened on the 3D scene and kept the decision in a side panel with keyboard hints, run hashes, a compare mode, and a second donor button. The redesign puts the decision first and the scene below it, with one control per action.
 
-| Donor repair added | Compare, inspect affected jobs | Break-even tie |
+| Donor repair added | Break-even tie | Replay with milestones |
 | --- | --- | --- |
-| ![Cedar Hollow rack after the donor repair](docs/screenshots/disruption-donor.png) | ![Compare mode with affected bays outlined](docs/screenshots/disruption-compare.png) | ![Tie at the break-even cost](docs/screenshots/disruption-tie.png) |
+| ![Donor repair: transferable 3 to 2, expedite recommended](docs/screenshots/disruption-donor.png) | ![Tie at the break-even cost](docs/screenshots/disruption-tie.png) | ![Replay of the transfer with the selected-day panel and labeled milestones](docs/screenshots/disruption-replay.png) |
 
 The Lab is also checked at [1280 x 720](docs/screenshots/disruption-lab-1280.png) and [390 px wide](docs/screenshots/disruption-lab-narrow.png).
 
-Glitches found by scripted rapid clicks and fixed in this revision, each with a browser test in `frontend/e2e/lab.spec.ts`:
+### Numbers corrected in this revision
 
-- Timeline markers on the same day stacked on top of each other, so day 0 dispatch and parts-ready markers could not be clicked. Markers are now one button per day.
-- The donor button changed width between Add and Remove and pushed Reset 26 px sideways.
-- Space on a focused button pressed the button and also toggled playback.
-- Dragging the scrubber during playback did not pause it.
-- Leaving the Lab tab and coming back reset the donor repair, option, and compare mode.
-- The donor camera preset cropped Trinity DC and the late route.
-- Below 1180 px wide the Lab collapsed into a 40 px scroll box; below 640 px the page scrolled sideways.
+- **On-time rate counted scenarios with no jobs as 100%.** 135 of the 300 External Benchmark scenarios have no Prairie Ridge job due; each used to add a perfect score to the average. The rate is now pooled over due jobs (for example Rolling horizon 5,067 of 5,165) and a scenario with no jobs due shows **No jobs due**.
+- **Seed 50008 looked like a service result.** Both policies showed zero waiting job-days and 100% on time, but the scenario has no Prairie Ridge jobs at all. Its $85 difference is $28 of Prairie Ridge freight plus $57 of holding (468 against 240 kit-days at $0.25), which the scenario view now spells out.
+- **A job still missing parts at the cutoff counted one day too many.** Waiting now runs through the close of the last simulated day. Q-learning's Interview mean moved from $600.91 to $600.26 and Fixed min/max from $590.96 to $590.71; the ranking did not change.
+- **"Cheaper in 23% of scenarios" counted ties as losses.** Rolling horizon against Q-learning on the External Benchmark is lower in 68, tied in 136, and higher in 96 of 300.
+- **The break-even used Prairie Ridge job-days only, and the score used total freight.** Both now match the ranking rule: added freight over Wait, and job-days at Prairie Ridge and Cedar Hollow.
+- **A benchmark link opened the Lab.** Links that carried benchmark parameters with view=lab now open Policy Benchmark with the dataset, seed, pair, and day.
+
+Glitches fixed in the earlier revision, still covered by browser tests: stacked timeline markers, Space on a focused button also toggling playback, scrubbing not pausing playback, and the Lab resetting after a tab switch.
 
 ## What each view shows
 
 | View | Question | Main controls |
 | --- | --- | --- |
-| Network and Disruption Lab | Wait, transfer, or expedite for the late kit shipment | delay, walk-ins, donor repair, reset; bay board and kit trace; Network, Service center, Donor views; Follow shipment; Inspect affected jobs; one option or Compare two; cost of one waiting job-day with Break-even |
-| Opening Stock | Stock locally or pool at the DC; ABC rule or CP-SAT | budget, DC lead time, minimum critical coverage (live solve), plan and site in 3D, part selection; spend against the cap and mirrored placement for the selected part, with the previous value after a setting change |
-| Replenishment | When and how much to reorder; fixed or adaptive min/max | part, demand multiplier, actual lead time; click or drag the kits chart to set the day for the readout, scene, and timeline |
-| Policy Benchmark | Which operating policy is better, and where it loses | dataset, seed, left and right policy, jump to differences, experiment tabs; every replay has a shareable link (`?view=benchmark&dataset=&seed=&a=&b=&day=`) |
+| Network and Disruption Lab | Wait, transfer, or expedite for the late kit shipment, decided today | delay, walk-ins, reset, copy link; cost of one waiting job-day with Break-even; Add donor repair beside the donor breakdown; replay option, camera views, Follow shipment, Highlight jobs ready sooner, bay board and kit trace, milestones |
+| Opening Stock | Stock locally or pool at the DC; ABC rule or CP-SAT | budget, DC lead time, minimum critical coverage (live solve), plan and site in 3D, part selection |
+| Replenishment | When and how much to reorder; fixed or adaptive min/max | part, demand multiplier, actual lead time; click or drag the kits chart to set the day |
+| Policy Benchmark | Which replenishment policy to run, what service it delivers, what it costs, and where it loses | dataset, baseline, copy link; example replays; seed and compared policy; one map with a policy toggle or side by side; first and next decision difference |
 
-![Policy Benchmark: rolling horizon's loss case at day 41](docs/screenshots/decision-difference.png)
+Share links: `?view=lab&delay=&donor=&cost=&walkins=&option=&day=&bay=` and `?view=benchmark&dataset=&seed=&a=&b=&day=`, where `a` is the baseline and `b` the compared policy.
+
+![Policy Benchmark scorecard against the Adaptive + rule baseline](docs/screenshots/policy-benchmark.png)
 
 ## Architecture
 
@@ -145,9 +153,26 @@ The backend does all inventory arithmetic, scoring, ranking, and policy evaluati
 
 ## Methods
 
-### Interview scenario score
+### KPI definitions
 
-Options are ranked by **freight + job-day cost x (waiting job-days at Prairie Ridge + donor shortage job-days)**, lowest first; ties go to lower freight. A donor's transferable quantity is its unreserved stock, minus kits committed to its own repairs in the next 14 days, minus a protected reserve. Inbound donor stock is not counted because it can slip too. Recovery quantities are sized to jobs that would wait for the next receipt and already have their other kit parts.
+Every number on screen names its scope (one job, the decision group, one replay day, one 60-day scenario, or the held-out set), its unit, its baseline when it is a difference, and which direction is better. The **?** next to a label opens the same text. The code is `rrp.simulation.engine.job_metrics`, `rrp.simulation.scenario`, and `rrp.learning.benchmark`.
+
+| Measure | Definition |
+| --- | --- |
+| Parts-ready | The first day every required part is reserved for one job. Each job counts once. A parts-ready job can still wait for a technician. |
+| Need date | Request day + 1. |
+| Jobs parts-ready by day X | Jobs in a named group (Prairie Ridge jobs open on day 0) with parts-ready day on or before X, shown as "4 of 6". X is the earliest day a feasible recovery shipment can arrive. |
+| On-time parts-ready rate | Jobs due in the window that are parts-ready on or before their need date, divided by all jobs due. Unresolved jobs stay in the denominator. No jobs due shows **No jobs due**. The scorecard pools jobs across scenarios. |
+| Overdue at close of day X | Jobs due on or before X whose kit is incomplete at that day's closing snapshot. A job due today can be overdue at close with zero waiting days so far. |
+| Waiting job-days | Per job, max(0, parts-ready day - need date). A job still missing parts at the cutoff counts through the close of the last simulated day (day 9 in the Lab, day 59 in the benchmark) and is also reported as overdue. Five jobs due day 1 and ready day 7 are 30. |
+| Jobs ready sooner than Wait | Jobs parts-ready earlier than under Wait. A job unresolved under Wait counts as later than any ready day in the run; a job unresolved under both is not counted. |
+| Added freight | Shipping expense of the option minus the shipping expense under Wait. "Total simulated freight" is the network-wide total, including Cedar Hollow's own reorders. |
+| Modeled decision cost | Added freight + $15 x waiting job-days at Prairie Ridge and Cedar Hollow, so a transfer that delays the donor pays for it. Lowest wins; a tie goes to the lower-freight option. Break-even = extra freight of expedite over its competitor (transfer, or wait when no transfer is possible) / extra job-days it avoids; there is no break-even when expedite avoids nothing more. |
+| Transferable donor kits | Unreserved donor kits - kits needed by donor jobs in the next 14 days that are not yet parts-ready - protected reserve, floored at zero. Kits already reserved are not in unreserved stock, so they count once. |
+| Cedar Hollow job-days added | Donor waiting job-days under the option minus under Wait. |
+| Modeled operating cost | Per 60-day scenario: $15 per Prairie Ridge waiting job-day (accrues each day past need date) + total simulated freight (charged at dispatch) + $0.25 per kit-day at Prairie Ridge (on hand plus reserved, counted at each day's planning step) + $15 per Cedar Hollow waiting job-day. Opening inventory spend is separate; the lifecycle table can add it. |
+| Paired difference | Policy cost minus baseline cost on the same seed; mean and 95% interval (1.96 x sample sd / sqrt(n)). An interval that crosses zero is reported as a lower observed mean with an uncertain advantage. |
+| Lower, tie, higher | Scenario counts against the baseline; costs equal to the cent are a tie. |
 
 ### Opening stock: ABC rule or CP-SAT
 
@@ -225,47 +250,60 @@ For the mounting kit, the ABC rule puts 7 at Prairie Ridge and 6 at Brazos Bend.
 
 ### Daily operations, 300 held-out scenarios per dataset
 
-Rolling horizon is cheapest on both datasets: $555 on the Interview Scenario and $411 on the External Benchmark (mean modeled cost per 60-day scenario).
+No service target is set, so the ranking is by mean modeled operating cost and the service measures are reported next to it. Rolling horizon has the lowest observed mean on both datasets: $555.20 on the Interview Scenario and $410.77 on the External Benchmark. Adaptive + rule is the only policy that readies every due job on time on both.
 
-Interview Scenario (synthetic). Mean per 60-day scenario; plus or minus is the 95% interval for the mean.
-
-| | Fixed min/max | Adaptive + rule | Rolling horizon | Q-learning |
-| --- | --- | --- | --- | --- |
-| Modeled cost | $591 (21) | $578 (15) | **$555** (15) | $601 (23) |
-| Waiting job-days | 5.15 | **0.00** | 0.62 | 4.94 |
-| On-time parts-ready | 95.1% | **100%** | 98.7% | 93.4% |
-| Network freight | **$440** | $462 | $455 | $445 |
-| Holding cost | **$73** | $116 | $90 | $81 |
-| Donor shortage job-days | 0.02 | 0.02 | 0.01 | 0.02 |
-| Backlog at day 60 | 0.02 | 0.00 | 0.02 | 0.10 |
-| Decision time, mean | 0.12 ms | 0.19 ms | 2.6 ms | 0.20 ms |
-
-External Benchmark (public demand shape, held-out months):
+Interview Scenario (synthetic). Per 60-day scenario; the parenthesis is the 95% interval half-width for the mean.
 
 | | Fixed min/max | Adaptive + rule | Rolling horizon | Q-learning |
 | --- | --- | --- | --- | --- |
-| Modeled cost | $508 (60) | $465 (31) | **$411** (33) | $431 (46) |
-| Waiting job-days | 7.23 | **0.00** | 0.40 | 3.86 |
-| On-time parts-ready | 96.3% | **100%** | 99.1% | 96.1% |
-| Network freight | $300 | $336 | $321 | **$295** |
-| Holding cost | $99 | $128 | $83 | **$79** |
+| Mean modeled operating cost | $590.71 (21) | $578.04 (15) | $555.20 (15) | $600.26 (23) |
+| On-time parts-ready, pooled over due jobs | 94.8% (10,917 of 11,512) | 100.0% (11,512 of 11,512) | 98.7% (11,364 of 11,512) | 93.6% (10,772 of 11,512) |
+| Waiting job-days, mean (p90) | 5.14 (17.1) | 0.00 (0.0) | 0.61 (2.0) | 4.90 (13.0) |
+| Scenarios ending with overdue jobs | 2 of 300 | 0 of 300 | 1 of 300 | 9 of 300 |
+| Cedar Hollow waiting job-days, mean | 0.017 | 0.017 | 0.013 | 0.023 |
+| Cost: Prairie Ridge waiting | $77.05 | $0.00 | $9.20 | $73.45 |
+| Cost: total simulated freight | $440.37 | $461.55 | $455.47 | $445.13 |
+| Cost: holding | $73.04 | $116.24 | $90.34 | $81.34 |
+| Cost: Cedar Hollow waiting | $0.25 | $0.25 | $0.20 | $0.35 |
+| Decision time, mean | 0.05 ms | 0.09 ms | 1.19 ms | 0.09 ms |
 
-Paired differences on the same scenarios (first minus second):
+0 of 300 scenarios have no Prairie Ridge job due; the pooled rate counts jobs, so they add nothing to it.
 
-| Dataset | Comparison | Cost difference | 95% CI | First cheaper in |
+External Benchmark (public demand shape, held-out months; everything else synthetic). Per 60-day scenario; the parenthesis is the 95% interval half-width for the mean.
+
+| | Fixed min/max | Adaptive + rule | Rolling horizon | Q-learning |
 | --- | --- | --- | --- | --- |
-| Interview | Rolling horizon vs adaptive + rule | -$22.79 | -$32.21 to -$13.37 | 69% |
-| Interview | Adaptive + rule vs Q-learning | -$22.87 | -$39.69 to -$6.05 | 48% |
-| Interview | Adaptive + rule vs fixed | -$12.92 | -$25.17 to -$0.67 | 51% |
-| External | Rolling horizon vs adaptive + rule | -$53.76 | -$64.52 to -$43.00 | 81% |
-| External | Rolling horizon vs Q-learning | -$20.22 | -$43.05 to $2.61 | 23% |
-| External | Q-learning vs adaptive + rule | -$33.54 | -$55.88 to -$11.20 | 80% |
+| Mean modeled operating cost | $507.73 (60) | $464.58 (31) | $410.77 (33) | $430.89 (46) |
+| On-time parts-ready, pooled over due jobs | 87.2% (4,504 of 5,165) | 100.0% (5,165 of 5,165) | 98.1% (5,067 of 5,165) | 91.8% (4,741 of 5,165) |
+| Waiting job-days, mean (p90) | 7.23 (8.2) | 0.00 (0.0) | 0.40 (1.0) | 3.85 (6.1) |
+| Scenarios ending with overdue jobs | 0 of 300 | 0 of 300 | 0 of 300 | 2 of 300 |
+| Cedar Hollow waiting job-days, mean | 0.003 | 0.003 | 0.003 | 0.003 |
+| Cost: Prairie Ridge waiting | $108.40 | $0.00 | $6.05 | $57.80 |
+| Cost: total simulated freight | $300.45 | $336.12 | $321.33 | $294.49 |
+| Cost: holding | $98.83 | $128.41 | $83.34 | $78.55 |
+| Cost: Cedar Hollow waiting | $0.05 | $0.05 | $0.05 | $0.05 |
+| Decision time, mean | 0.05 ms | 0.09 ms | 0.90 ms | 0.09 ms |
 
-Normal versus disrupted (Interview, mean cost): with no route delay or donor change (75 scenarios), Q-learning is cheapest at $500, ahead of rolling horizon at $515. With a route delay or donor change (225 scenarios), rolling horizon is cheapest at $569 and Q-learning is the most expensive at $634.
+135 of 300 scenarios have no Prairie Ridge job due; the pooled rate counts jobs, so they add nothing to it.
+
+Paired against the baseline, Adaptive + rule, on the same seeds (policy minus baseline; a tie is equal to the cent):
+
+| Dataset | Policy | Difference | 95% CI | Lower / tie / higher |
+| --- | --- | --- | --- | --- |
+| Interview | Rolling horizon | -$22.84 | -$32.26 to -$13.41 | 206 / 0 / 94 |
+| Interview | Q-learning | $22.22 | $5.37 to $39.07 | 156 / 0 / 144 |
+| Interview | Fixed min/max | $12.67 | $0.41 to $24.92 | 147 / 1 / 152 |
+| External | Rolling horizon | -$53.81 | -$64.57 to -$43.05 | 243 / 0 / 57 |
+| External | Q-learning | -$33.69 | -$56.04 to -$11.35 | 241 / 0 / 59 |
+| External | Fixed min/max | $43.15 | $8.26 to $78.03 | 98 / 129 / 73 |
+
+Rolling horizon against Q-learning on the External Benchmark: $20.12 lower observed mean, 95% CI $42.95 lower to $2.72 higher. The interval crosses zero, so that advantage is uncertain; it is lower in 68, tied in 136, and higher in 96 of 300 scenarios.
+
+Normal versus disrupted (Interview, mean cost): with no route delay or donor change (75 scenarios), Q-learning has the lowest mean at $500, ahead of rolling horizon at $515. With a route delay or donor change (225 scenarios), rolling horizon is lowest at $569 and Q-learning highest at $634.
 
 Job-day cost sensitivity: re-pricing the same runs, rolling horizon has the lowest mean cost from $10 to $45 per job-day on both datasets. At $5, fixed min/max (Interview) and Q-learning (External) come out ahead, because waiting is then cheap enough to accept.
 
-**Recommendation.** Use rolling horizon for daily kit decisions. It is cheapest on both datasets and across the plausible range of job-day costs, at about 2.6 ms per decision. Against Q-learning on the external data the mean gap is not significant, and rolling horizon is cheaper in only 23% of paired scenarios. It wins on average because it loses less in the bad cases.
+**Reading the result.** Rolling horizon has the lowest observed mean modeled operating cost on both datasets and against Adaptive + rule the interval excludes zero. It buys that with service: 98.7% and 98.1% on time against Adaptive + rule's 100%, and 1 Interview scenario ending with an overdue job. Whether that trade is right depends on a service target this project does not set.
 
 ### Opening plus operations (lifecycle)
 
@@ -278,21 +316,21 @@ The default opening plan sets Prairie Ridge's starting kits (ABC 7, CP-SAT 4); t
 | Rolling horizon | **$537** | $555 | $18.44 ($13.72 to $23.16) |
 | Q-learning | $584 | $601 | $16.88 (-$0.91 to $34.67) |
 
-The ABC start is cheaper to operate for every policy, by about $17 per scenario, because it holds 3 more kits locally. Two cautions. Opening spend and the other 14 parts are not in these costs. And the 5 kits CP-SAT pools at Trinity DC are not added to the operating simulation, whose DC already holds ample stock, so this comparison favors the ABC start. Read it as the policy ranking holding for either starting point, not as ABC beating CP-SAT.
+The ABC start is cheaper to operate for every policy, by about $17 per scenario, because it holds 3 more kits locally. Two cautions. These are operations-only costs; the **Opening plus operations** switch in the dashboard adds the one-time opening spend (ABC $17,988, CP-SAT $17,992, network-wide, all parts). And the 5 kits CP-SAT pools at Trinity DC are not added to the operating simulation, whose DC already holds ample stock, so this comparison favors the ABC start. Read it as the policy ranking holding for either starting point, not as ABC beating CP-SAT.
 
 ![Lifecycle matrix](docs/screenshots/lifecycle-matrix.png)
 
 ### The first benchmark, kept for reference
 
-The first benchmark (`bench-db8f63390ab6`, Q-table `744fe65345ea`) was rerun before this revision and reproduced exactly: fixed $590.96, adaptive + rule $578.04, Q-learning $551.62. Q-learning ranked first then. In that version the demand regime in its state was read from the scenario generator, which tells the policy about a spike the moment it starts. This revision computes the regime from bookings already observed, and retrained Q-learning now averages $600.91. The two rules reproduce to the cent ($590.96 and $578.04), so the change is in Q-learning's information, not in the scenarios. The saved file is `backend/rrp/data/results/benchmark_v1.json`.
+The first benchmark (`bench-db8f63390ab6`, Q-table `744fe65345ea`) was rerun before this revision and reproduced exactly: fixed $590.96, adaptive + rule $578.04, Q-learning $551.62. Q-learning ranked first then. In that version the demand regime in its state was read from the scenario generator, which tells the policy about a spike the moment it starts. The next revision computed the regime from bookings already observed, and retrained Q-learning averaged $600.91 against the rules' unchanged $590.96 and $578.04, so the change was in Q-learning's information, not in the scenarios. Under the corrected waiting-day cutoff (see above) the current figures are $600.26, $590.71, and $578.04. The saved file is `backend/rrp/data/results/benchmark_v1.json`.
 
 ### Loss cases
 
-**Rolling horizon's worst scenario** (Interview seed 50196, click "Replay the loss case at its costliest decision", or open `/?view=benchmark&dataset=synthetic&seed=50196&a=adaptive_rule&b=rolling_horizon&day=41`): a +9-day route delay on days 25 to 38, triple demand on days 39 to 50, and 3 added donor jobs. Rolling horizon costs $1,019 against the rule's $733. It waits on day 0 where the rule orders 4, places its first order on day 4, and picks up 4 waiting job-days. The larger loss is day 41. Its forecast comes from bookings already seen, so it lags the spike, and it orders 10 and expedites 8 kits ($360 of expedite freight). Its freight totals $859 against the rule's $597.
+**Rolling horizon's costliest loss against Adaptive + rule** (Interview seed 50196, click "Replay the costliest loss", or open `/?view=benchmark&dataset=synthetic&seed=50196&a=adaptive_rule&b=rolling_horizon&day=41`): a +9-day route delay on days 25 to 38, triple demand on days 39 to 50, and 3 added donor jobs. Rolling horizon costs $1,019.00 against the rule's $732.75: $60 more waiting, $262 more freight, and $35.75 less holding. It waits on day 0 where the rule orders 4, places its first order on day 4, and picks up 4 waiting job-days. The larger loss is day 41. Its forecast comes from bookings already seen, so it lags the spike, and it orders 10 and expedites 8 kits ($360 of expedite freight). Its freight totals $859 against the rule's $597.
 
-**Q-learning's worst scenario against the rule** (seed 50119, the default replay): a +7-day route delay on days 32 to 45. The first decision difference is day 0 (the rule orders 5; Q-learning waits). The decision before waiting splits is day 12: with 0 kits on the shelf, 10 inbound in 2 days, and 1 kit owed, the rule orders 5 and Q-learning waits. Over the next week that costs 1 job-day. The real damage comes in the delay window, where Q-learning finishes at 50 job-days and $1,239 against the rule's 0 and $544. The state buckets days to next receipt as none, 0 to 1, 2 to 4, and 5 or more, so a 5-day wait and a 12-day wait look the same.
+**Q-learning's worst scenario against the rule** (seed 50119; choose Q-learning as the compared policy): a +7-day route delay on days 32 to 45. The first decision difference is day 0 (the rule orders 5; Q-learning waits). The decision before waiting splits is day 12: with 0 kits on the shelf, 10 inbound in 2 days, and 1 kit owed, the rule orders 5 and Q-learning waits. Over the next week that costs 1 job-day. The real damage comes in the delay window, where Q-learning finishes at 50 job-days and $1,239 against the rule's 0 and $544. The state buckets days to next receipt as none, 0 to 1, 2 to 4, and 5 or more, so a 5-day wait and a 12-day wait look the same.
 
-![Synchronized replay, Adaptive + rule and Q-learning](docs/screenshots/policy-benchmark.png)
+![Seed 50008: the $85 reconciled into freight and holding, and the first decision difference](docs/screenshots/decision-difference.png)
 
 ## External data
 
@@ -328,14 +366,14 @@ Training, tuning, and evaluation are seeded. On the pinned package versions, `tr
 ## Tests
 
 ```bash
-make test        # 67 backend tests: walkthrough numbers, break-even tie, donor capacity change, conservation, delays,
-                 # comparison alignment, CP-SAT constraints, ABC and CP-SAT dispatch, importer validation,
-                 # rolling-horizon information boundary, seed separation, frozen policies
+make test        # 80 backend tests: KPI contract (waiting formula, no jobs due, due-today overdue, unresolved at cutoff),
+                 # fixture table and break-even, donor toggle, zero donor capacity, no-threshold case, pooled on-time rate,
+                 # tie counting and pair orientation, cost reconciliation, seed 50008, conservation, CP-SAT, policies
 make typecheck   # frontend TypeScript check
 make build       # frontend production build
-make e2e         # 30 Playwright tests: walkthrough, full Lab path, one test per fixed glitch, compare replay,
-                 # opening placement, replenishment chart scrub, benchmark headline and loss-case link,
-                 # WebGL fallback, reduced motion
+make e2e         # 34 Playwright tests: Lab first screen and fixture numbers, donor toggle, exact tie, no-delay tie,
+                 # scrub versus fixed comparison, milestones, Lab share link, legacy benchmark link, seed 50008
+                 # reconciliation, scorecard and baseline switch, cost breakdown sums, example replays, WebGL fallback
 ```
 
 Before the first `make e2e`, install the browser once: `cd frontend && npx playwright install chromium`. The e2e tests start both servers if they are not running.
@@ -363,20 +401,7 @@ Before the first `make e2e`, install the browser once: `cd frontend && npx playw
 
 ## Keyboard
 
-| Key | Disruption Lab | Policy Benchmark |
-| --- | --- | --- |
-| Space | Play or pause | Play or pause |
-| Left, Right | Step one day | Step one day |
-| 1, 2, 3 | Replay wait, transfer, expedite | |
-| D | Add or remove the donor repair | |
-| C | Toggle Compare two | |
-| J | Jump to first decision difference | Jump to first decision difference |
-| N | | Next decision difference |
-| L | Reset to the original fixture | |
-| F | Follow the shipment of the option shown | |
-| I | Inspect affected jobs | |
-| Esc | Clear the selected bay | |
-| R | Network view | |
+Every action has one visible control. Replays also take Space (play or pause), Left and Right (step one day), and Esc (clear the selected bay in the Lab).
 
 ## License and notices
 

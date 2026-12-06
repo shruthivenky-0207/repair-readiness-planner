@@ -7,7 +7,7 @@ const OpeningStock = lazy(() => import("./views/OpeningStock"));
 const Replenishment = lazy(() => import("./views/Replenishment"));
 const PolicyBenchmark = lazy(() => import("./views/PolicyBenchmark"));
 
-type ViewId = "lab" | "opening" | "replenishment" | "benchmark";
+import { setViewParams, viewFromUrl, type ViewId } from "./lib/links";
 const VIEWS: [ViewId, string][] = [
   ["lab", "Network and Disruption Lab"],
   ["opening", "Opening Stock"],
@@ -16,8 +16,7 @@ const VIEWS: [ViewId, string][] = [
 ];
 
 function initialView(): ViewId {
-  const v = new URLSearchParams(window.location.search).get("view");
-  return VIEWS.some(([id]) => id === v) ? (v as ViewId) : "lab";
+  return viewFromUrl(window.location.search);
 }
 
 export default function App() {
@@ -31,10 +30,9 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // the address keeps only the active view's parameters, so a copied link restores that screen
   useEffect(() => {
-    const url = new URL(window.location.href);
-    url.searchParams.set("view", view);
-    window.history.replaceState(null, "", url);
+    setViewParams(view);
   }, [view]);
 
   return (

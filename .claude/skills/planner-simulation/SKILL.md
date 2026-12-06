@@ -11,7 +11,8 @@ description: Simulator contracts for Repair Readiness Planner. Use when changing
 - Daily order (`backend/rrp/simulation/engine.py` docstring): receipts, completions, bookings, reservations, backlog measurement, planning, dispatch. Do not reorder without updating the README.
 - Every policy gets candidate actions from `rrp.planning.feasibility.feasible_actions`. Dispatch re-checks feasibility and logs a `rejected` event instead of overdrawing a source.
 - Donor protection: `transfer_capacity` = unreserved on hand - kits committed to donor jobs inside the 14-day window - protected reserve. Inbound donor receipts are not counted.
-- A waiting job-day is one open job past its requested day without a complete kit, counted once per day.
+- Reported KPIs come from `engine.job_metrics`: need date = request day + 1; waiting job-days per job = max(0, min(ready, cutoff) - need) with cutoff = last simulated day; on-time rate = due jobs ready by their need date / all due jobs, None when none are due; overdue at close = due and incomplete at the day's closing snapshot. The internal `js.waiting_days` counter feeds the rolling-horizon rollout only; changing it changes policy decisions.
+- Interview scoring: modeled decision cost = added freight over Wait + job-day cost x (Prairie Ridge + Cedar Hollow job-days). Break-even compares expedite with transfer, or with wait when no transfer is feasible (`_pairwise`, status ok, no_threshold, no_feasible_expedite).
 
 ## Deterministic walkthrough
 Inputs: `backend/rrp/data/fixtures/interview_scenario.json`. Outputs: `rrp.simulation.scenario.evaluate_interview`.
@@ -19,7 +20,7 @@ Check before and after any change:
 ```bash
 cd backend && uv run pytest -q tests/test_interview.py
 ```
-Expected at delay 5, $15 per job-day: wait 30 job-days (score 450); transfer 3 kits, $45, day 1, 3 jobs sooner, 12 job-days (45 + 15 x 12 = 225); expedite 5 kits, $240, day 1, 5 jobs sooner, 0 job-days (240). Recommended: transfer, break-even $16.25.
+Expected at delay 5, $15 per job-day (also `tests/test_kpis.py`): jobs parts-ready by day 1 are 1, 4, 6 of 6; missing after day 1 are 5, 2, 0; waiting job-days 30, 12, 0; added freight $0, $45, $240; modeled decision cost $450, $225, $240. PRR-J5 and PRR-J6 are ready day 7 under transfer. Recommended: transfer, break-even $16.25.
 With the donor repair: capacity 6 - 3 - 1 = 2; transfer 2 kits, 18 job-days (315); expedite recommended, break-even $10.83.
 At exactly the break-even cost (`ranking.pairwise.break_even_exact`) the ranking reports `tied: ["transfer", "expedite"]` and lists the lower-freight option first; one cent above, expedite wins.
 If a number moves, find the cause in the simulator before editing the fixture or the UI copy.

@@ -14,13 +14,37 @@ const GLYPH: Record<Marker["kind"], string> = { delay: "Delay", dispatch: "Dispa
  * Shared playhead: play, pause, single-step, scrub, and marker lanes. Clicking a marker
  * pauses and jumps to its day. `differences` draws a lane of decision-difference ticks.
  */
-export function Timeline({ tl, horizon, label = "Day", lanes = [], differences, onDifference }: {
+export interface Milestone { day: number; kind: Marker["kind"]; title: string; detail: string }
+
+/** Labeled milestones from recorded markers: dispatch, arrival, and parts-ready, one entry per kind and day. */
+export function milestonesFrom(markers: Marker[], locName: (id: string) => string, focus: string): Milestone[] {
+  const out: Milestone[] = [];
+  for (const g of byDay(markers)) {
+    for (const k of g.kinds) {
+      const items = g.items.filter((m) => m.kind === k);
+      if (k === "dispatch") for (const m of items) out.push({ day: g.day, kind: k, title: "Dispatch", detail: `${m.qty} kits leave ${locName(m.location)}` });
+      else if (k === "receipt") for (const m of items) {
+        const ref = /\(([^)]+)\)/.exec(m.text)?.[1];
+        out.push({ day: g.day, kind: k, title: "Arrival", detail: `${m.qty} kits reach ${locName(m.location)}${ref ? ` (${ref})` : ""}` });
+      }
+      else if (k === "ready") {
+        const ids = items.filter((m) => m.location === focus).map((m) => m.text.split(" ")[0]);
+        if (ids.length) out.push({ day: g.day, kind: k, title: "Parts-ready", detail: ids.length > 3 ? `${ids.length} jobs` : ids.join(", ") });
+      } else if (k === "delay") for (const m of items) out.push({ day: g.day, kind: k, title: "Delay", detail: m.text });
+    }
+  }
+  return out;
+}
+
+export function Timeline({ tl, horizon, label = "Day", lanes = [], differences, onDifference, milestones }: {
   tl: TimelineState;
   horizon: number;
   label?: string;
   lanes?: MarkerLane[];
   differences?: number[];
   onDifference?: (day: number) => void;
+  /** When given, replaces the marker lanes with labeled milestone buttons. */
+  milestones?: Milestone[];
 }) {
   const left = (d: number) => `${(d / Math.max(horizon, 1)) * 100}%`;
   return (
@@ -30,15 +54,26 @@ export function Timeline({ tl, horizon, label = "Day", lanes = [], differences, 
           Back
         </button>
         <button className="btn primary" onClick={tl.toggle} data-testid="play-toggle" aria-label={tl.playing ? "Pause replay" : "Play replay"}>
-          {tl.playing ? "Pause" : "Play"}<kbd>Space</kbd>
+          {tl.playing ? "Pause" : "Play"}
         </button>
         <button className="btn" onClick={() => tl.step(1)} aria-label="Step forward one day" data-testid="step-forward" disabled={tl.day >= horizon}>
           Next day
         </button>
         <span className="day-label" data-testid="day-label" aria-live="polite">{label} {tl.day}<span className="muted"> of {horizon}</span></span>
       </div>
+      {milestones && (
+        <ol className="tl-milestones" aria-label="Milestones" data-testid="milestones">
+          {milestones.map((m, i) => (
+            <li key={i}>
+              <button className={`ms ms-${m.kind}${Math.floor(tl.t + 1e-6) >= m.day ? " past" : ""}`} onClick={() => tl.jump(m.day)} data-testid="milestone" data-day={m.day}>
+                <i className={`tl-mark m-${m.kind}`} aria-hidden /><b>Day {m.day}</b> {m.title}: {m.detail}
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
       <div className="tl-track">
-        {lanes.map((lane) => (
+        {!milestones && lanes.map((lane) => (
           <div className="tl-lane" key={lane.label}>
             <span className="tl-lane-name">{lane.label}</span>
             <div className="tl-lane-body">
@@ -65,8 +100,9 @@ export function Timeline({ tl, horizon, label = "Day", lanes = [], differences, 
           </div>
         )}
         <div className="tl-lane">
-          <span className="tl-lane-name" />
+          <span className="tl-lane-name">{milestones ? "Scrub" : ""}</span>
           <div className="tl-lane-body tl-scrub">
+            {milestones?.map((m, i) => <span key={i} className={`tl-pin m-${m.kind}`} style={{ left: left(m.day) }} aria-hidden />)}
             <input type="range" min={0} max={horizon} step={0.05} value={tl.t} aria-label="Scrub timeline"
               data-testid="scrubber" onChange={(e) => tl.scrub(Number(e.target.value))} />
             <div className="tl-ticks" aria-hidden>

@@ -11,6 +11,7 @@ description: Benchmark and opening stock rules for Repair Readiness Planner. Use
 - Q-learning trains on seeds 1000 to 1399 and is frozen before evaluation on seeds from 50000. The benchmark asserts the ranges are disjoint.
 - Opening stock: ABC and CP-SAT plans are fit on fit samples and scored on separate held-out samples with the same non-anticipative dispatch rule (first booked, first served; pooled stock only when the warehouse lead time meets the due date).
 - Report sample counts, paired differences, and 95% intervals. Opening spend stays separate from operating cost.
+- Service is pooled over due jobs (`service` in `summarize`); a scenario with no jobs due adds nothing and is never scored 100%. Paired outcomes count lower, tie (equal to the cent), and higher separately. `cost_parts_mean` keeps 4 decimals and interval ends (`lo`, `hi`) come from unrounded values, so displayed parts and bounds reconcile. `tests/test_benchmark_kpis.py` checks all of this, plus the seed 50008 story ($385 vs $300 = $28 freight + $57 holding, no jobs).
 
 ## Reproduce
 ```bash

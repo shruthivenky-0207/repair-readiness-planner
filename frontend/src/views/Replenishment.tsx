@@ -180,7 +180,7 @@ export default function Replenishment({ net, reducedMotion }: { net: Network; re
                 <tbody>
                   <tr><td>Jobs needing {r.part}</td>{both.map(([k, x]) => <td key={k}>{x.metrics.jobs}</td>)}</tr>
                   <tr><td>Job-days waiting for parts</td>{both.map(([k, x]) => <td key={k} data-testid={k === shown ? "replen-jobdays" : undefined}>{x.metrics.job_days_waiting}</td>)}</tr>
-                  <tr><td>On-time parts-ready</td>{both.map(([k, x]) => <td key={k}>{pct(x.metrics.parts_ready_rate)}</td>)}</tr>
+                  <tr><td>On-time parts-ready</td>{both.map(([k, x]) => <td key={k}>{x.metrics.parts_ready_rate === null ? "No jobs due" : pct(x.metrics.parts_ready_rate)}</td>)}</tr>
                   <tr><td>Orders placed</td>{both.map(([k, x]) => <td key={k}>{x.metrics.orders}</td>)}</tr>
                   <tr><td>Freight</td>{both.map(([k, x]) => <td key={k}>{money(x.metrics.freight)}</td>)}</tr>
                   <tr><td>Average on-hand value</td>{both.map(([k, x]) => <td key={k}>{money(x.metrics.avg_on_hand_value)}</td>)}</tr>
