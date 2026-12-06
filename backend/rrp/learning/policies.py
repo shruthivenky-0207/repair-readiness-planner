@@ -161,10 +161,17 @@ class FixedMinMax(BenchPolicy):
             qty = round_to_pack(self.mm.max_qty - obs.position, rep.pack_size, rep.max_qty)
         self.freight += rep.freight(qty)
         if self.trace:
+            menu = build_menu(st, day, obs, self.spec.focus_rate)
+            for m in menu:  # the fixed rule orders up to its own max, so show that quantity
+                if m.action == "replenish":
+                    m.feasible, m.note, m.freight = rep.available and qty > 0, f"replenish {qty}" if qty else "infeasible", rep.freight(qty)
             self.records.append({"day": day, "obs": {k: v for k, v in obs.__dict__.items() if k != "recent_demand"},
+                                 "menu": [{"action": m.action, "feasible": m.feasible, "detail": m.note, "freight": m.freight}
+                                          for m in menu],
                                  "chosen": "replenish" if qty else "wait", "detail": f"replenish {qty}" if qty else "",
-                                 "reason": f"position {obs.position} vs fixed min {self.mm.min_qty}, max {self.mm.max_qty}",
-                                 "day_cost": round(self.last_cost, 2), "menu": []})
+                                 "reason": (f"position {obs.position} <= fixed min {self.mm.min_qty}, order up to max {self.mm.max_qty}"
+                                            if qty else f"position {obs.position} > fixed min {self.mm.min_qty}"),
+                                 "day_cost": round(self.last_cost, 2)})
         return [Dispatch(rep, PART, FOCUS, qty, "fixed min/max")] if qty else []
 
 

@@ -116,13 +116,17 @@ def evaluate_one(seed: int, policy: str, q_table: dict | None, weights: RewardWe
     if trace:
         row["frames"] = [_slim(f) for f in sim.frames]
         row["decisions"] = pol.records
+        row["events"] = [{"day": e.day, "kind": e.kind, "location": e.location, "text": e.text, "qty": e.qty,
+                          "part": e.part} for e in sim.events
+                         if e.kind in ("delay", "dispatch", "receipt", "ready", "rejected")
+                         and e.location in (FOCUS, DONOR, "DC-TRN") and (e.part in (PART, "") or e.kind == "ready")]
         row["spec"] = spec.as_dict()
     return row
 
 
 def _slim(frame: dict) -> dict:
     keep = (FOCUS, DONOR, "DC-TRN")
-    return {"day": frame["day"],
+    return {"day": frame["day"], "freight_to_date": frame.get("freight_to_date", 0.0),
             "locations": {k: {**v, "parts": {p: x for p, x in v["parts"].items() if p == PART}}
                           for k, v in frame["locations"].items() if k in keep},
             "shipments": [s for s in frame["shipments"] if s["part"] == PART]}

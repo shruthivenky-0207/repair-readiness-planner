@@ -15,6 +15,7 @@ const INTENTS: [string, string][] = [
   ["why_transfer_qty", "Why this transfer quantity?"],
   ["extra_freight", "What does the extra freight buy?"],
   ["why_recommended", "Why this recommendation?"],
+  ["why_changed", "Why did the recommendation change?"],
   ["job_days", "How are job-days counted?"],
   ["delayed_shipment", "What happened to the shipment?"],
 ];
@@ -44,7 +45,7 @@ export default function ExplainPanel({ runId }: { runId: string }) {
       <header><h3>Explain this decision</h3><span className="small muted">Answers come only from {runId}</span></header>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
         {INTENTS.map(([id, label]) => (
-          <button key={id} className="btn small" aria-pressed={active === id} onClick={() => ask(id)} data-testid={`explain-${id}`}>
+          <button key={id} className="btn chip" aria-pressed={active === id} onClick={() => ask(id)} data-testid={`explain-${id}`}>
             {label}
           </button>
         ))}
@@ -58,10 +59,10 @@ export default function ExplainPanel({ runId }: { runId: string }) {
       >
         <input
           aria-label="Ask a planner question"
-          placeholder="Ask, for example: why did the transfer drop?"
+          placeholder="For example: why did the transfer drop to two?"
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          style={{ flex: 1, padding: "6px 8px", border: "1px solid var(--line)", borderRadius: 4 }}
+          className="text-input"
         />
         <button className="btn" type="submit">Ask</button>
       </form>

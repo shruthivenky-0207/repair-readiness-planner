@@ -2,15 +2,25 @@ import * as THREE from "three";
 import type { Location } from "../api/types";
 
 export const STATE_COLORS = {
-  stock: "#2f7f8f",
-  delay: "#c2861a",
-  short: "#b23a48",
-  go: "#2e7d4f",
-  route: "#8796a1",
-  ink: "#1c2730",
-  actuator: "#4f7cac",
-  kit: "#d98c2b",
+  stock: "#0e6f7e",
+  delay: "#b7791f",
+  short: "#b3263a",
+  go: "#1f7a4d",
+  route: "#8c9aa5",
+  ink: "#17232d",
+  actuator: "#3f6e9e",
+  kit: "#d9822b",
+  transfer: "#0e6f7e",
+  expedite: "#5a3fa0",
+  standard: "#3f5a70",
 };
+
+export function modeColor(mode: string, delayed = false): string {
+  if (delayed) return STATE_COLORS.delay;
+  if (mode === "transfer") return STATE_COLORS.transfer;
+  if (mode === "expedite") return STATE_COLORS.expedite;
+  return STATE_COLORS.standard;
+}
 
 export function locPos(loc: Location): THREE.Vector3 {
   return new THREE.Vector3(loc.x, 0, loc.z);

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from rrp.data.fixtures import InterviewScenarioConfig, load_interview_config, load_network
 from rrp.domain.models import Network
 from rrp.planning.feasibility import feasible_actions, shortfall_until, transfer_capacity
+from rrp.simulation.compare import location_series, markers
 from rrp.simulation.engine import Dispatch, job_metrics, location_inventory_value, run
 from rrp.simulation.state import JobState, SimState, Shipment
 
@@ -138,9 +139,29 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
             ],
             "frames": sim.frames,
             "events": [_event_dict(e) for e in sim.events],
+            "series": location_series(sim.frames, cfg.focus_location, cfg.focus_part),
+            "donor_series": location_series(sim.frames, cfg.donor_location, cfg.focus_part),
+            "markers": markers([_event_dict(e) for e in sim.events], cfg.focus_location, cfg.focus_part),
+            "donor_kits_after_day0": _kits(sim.frames[0], cfg.donor_location, cfg.focus_part),
         }
 
     wait = results["wait"]
+    menu = [{"action": r["id"], "feasible": r["id"] == "wait" or r["action"]["qty"] > 0,
+             "detail": "" if r["id"] == "wait" else f"{r['action']['kind']} {r['action']['qty']}",
+             "freight": r["metrics"]["freight"]} for r in results.values()]
+    for r in results.values():
+        bd = r["score_breakdown"]
+        r["score_arithmetic"] = f"{_num(bd['freight'])} + {_num(bd['job_day_cost'])} x {bd['job_days']} = {_num(r['score'])}"
+        r["incremental_freight_vs_wait"] = round(r["metrics"]["freight"] - wait["metrics"]["freight"], 2)
+        a = r["action"]
+        r["decisions"] = [{"day": 0, "chosen": r["id"], "detail": "" if r["id"] == "wait" else f"{a['kind']} {a['qty']}",
+                           "reason": (f"{a['qty']} kits = min(shortfall {a['shortfall']}, feasible {a['max_qty']})"
+                                      if r["id"] != "wait" else f"no shipment; {a['shortfall']} kits short until day {delayed.eta_day}"),
+                           "menu": menu,
+                           "obs": {"kits_on_hand": snap.on_hand[(cfg.focus_location, cfg.focus_part)],
+                                   "jobs_waiting_for_kits": a["shortfall"],
+                                   "donor_feasible": cap.feasible_qty,
+                                   "delayed_shipment_eta": delayed.eta_day}}]
     wait_ready = {j["id"]: j["ready_day"] for j in wait["jobs"]}
     for res in results.values():
         earlier = [j["id"] for j in res["jobs"]
@@ -170,9 +191,16 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
         base_inputs = ScenarioInputs(delay_days=inputs.delay_days, donor_extra_job=False,
                                      job_day_cost=inputs.job_day_cost, demand_extra_jobs=inputs.demand_extra_jobs)
         before = transfer_capacity(build_state(cfg, net, base_inputs), cfg.donor_location, cfg.focus_part, 0)
+        prior = evaluate_interview(base_inputs, cfg)
         change = {"before_qty": before.feasible_qty, "after_qty": cap.feasible_qty,
                   "before_committed": before.committed_qty, "after_committed": cap.committed_qty,
-                  "added_job": cfg.donor_extra_job.id, "added_job_day": cfg.donor_extra_job.requested_day}
+                  "added_job": cfg.donor_extra_job.id, "added_job_day": cfg.donor_extra_job.requested_day,
+                  "before_recommended": prior["ranking"]["recommended"],
+                  "after_recommended": best["id"],
+                  "before": {o["id"]: {"qty": o["action"]["qty"], "job_days": o["metrics"]["job_days_waiting"],
+                                       "freight": o["metrics"]["freight"], "score": o["score"],
+                                       "score_arithmetic": o["score_arithmetic"]} for o in prior["options"]},
+                  "before_break_even": (prior["ranking"]["pairwise"] or {}).get("break_even_job_day_cost")}
 
     first_ready = sum(1 for j in wait["jobs"] if j["location"] == cfg.focus_location and j["ready_day"] == 0)
     return {
@@ -205,6 +233,15 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
         "ranking": {"rule": RANKING_RULE, "order": [r["id"] for r in order], "recommended": best["id"],
                     "reason": reason, "pairwise": pairwise},
     }
+
+
+def _num(x: float) -> str:
+    return f"{x:,.0f}" if float(x).is_integer() else f"{x:,.2f}"
+
+
+def _kits(frame: dict, loc: str, part: str) -> int:
+    p = frame["locations"].get(loc, {}).get("parts", {}).get(part)
+    return (p["on_hand"] + p["reserved"]) if p else 0
 
 
 def _recommendation_reason(best: dict, results: dict, pairwise: dict | None, cost: float) -> str:

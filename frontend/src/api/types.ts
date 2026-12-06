@@ -158,6 +158,57 @@ export interface OptionResult {
   jobs_ready_earlier: string[];
   jobs_ready_earlier_count: number;
   job_days_avoided: number;
+  series: SeriesPoint[];
+  donor_series: SeriesPoint[];
+  markers: Marker[];
+  decisions: Decision[];
+  score_arithmetic: string;
+  incremental_freight_vs_wait: number;
+  donor_kits_after_day0: number;
+}
+
+export interface SeriesPoint {
+  day: number;
+  parts_ready: number;
+  open: number;
+  waiting: number;
+  job_days: number;
+  freight: number;
+  on_hand: number;
+  reserved: number;
+  inbound: number;
+}
+
+export interface Marker {
+  day: number;
+  kind: "delay" | "dispatch" | "receipt" | "ready";
+  location: string;
+  text: string;
+  qty: number;
+}
+
+export interface MenuItem { action: string; feasible: boolean; detail: string; freight: number }
+
+/** One recorded decision. Benchmark policies and interview options share this shape. */
+export interface Decision {
+  day: number;
+  obs: Record<string, number | string | null>;
+  menu: MenuItem[];
+  chosen: string;
+  detail: string;
+  reason: string;
+  day_cost?: number;
+  state?: number[];
+  q_values?: Record<string, number>;
+}
+
+export interface WindowOutcome { through_day: number; parts_ready_added: number; job_days_added: number; freight_added: number; waiting_at_end: number }
+
+export interface DifferenceDetail {
+  day: number;
+  a: Decision & { outcome: WindowOutcome; state_at_day: SeriesPoint };
+  b: Decision & { outcome: WindowOutcome; state_at_day: SeriesPoint };
+  window_days: number;
 }
 
 export interface DonorCapacity {
@@ -195,6 +246,10 @@ export interface InterviewResult {
     after_committed: number;
     added_job: string;
     added_job_day: number;
+    before_recommended: string;
+    after_recommended: string;
+    before: Record<string, { qty: number; job_days: number; freight: number; score: number; score_arithmetic: string }>;
+    before_break_even: number | null;
   } | null;
   options: OptionResult[];
   ranking: {
@@ -320,7 +375,7 @@ export interface ReplenResult {
 
 export interface Stat { mean: number; sd: number; ci95: number; median: number; p90: number }
 export type MetricName = "total_cost" | "job_days" | "parts_ready_rate" | "freight" | "avg_inventory_value" | "donor_shortage_job_days" | "unresolved_backlog";
-export type PolicyName = "fixed_minmax" | "adaptive_rule" | "q_learning";
+export type PolicyName = "fixed_minmax" | "adaptive_rule" | "rolling_horizon" | "q_learning";
 
 export interface BenchmarkSummary {
   benchmark_id: string;
@@ -379,4 +434,29 @@ export interface ReplayResponse {
   seed: number;
   spec: { seed: number; spike: [number, number, number] | null; route_delay: [number, number, number] | null; donor_change: [number, number] | null; conditions: string[]; focus_rate: number };
   policies: Record<PolicyName, BenchRow>;
+}
+
+export interface CompareRun extends Omit<BenchRow, "decisions" | "frames"> {
+  frames: Frame[];
+  decisions: Decision[];
+  events: SimEvent[];
+}
+
+export interface CompareResponse {
+  seed: number;
+  dataset?: string;
+  spec: ReplayResponse["spec"];
+  a: PolicyName;
+  b: PolicyName;
+  labels: Record<string, string>;
+  runs: Record<string, CompareRun>;
+  difference_days: number[];
+  first_difference: DifferenceDetail | null;
+  decisive_difference: DifferenceDetail | null;
+  waiting_divergence_day: number | null;
+  details: Record<string, DifferenceDetail>;
+  series: { a: SeriesPoint[]; b: SeriesPoint[] };
+  markers: { a: Marker[]; b: Marker[] };
+  totals: { a: { job_days: number; freight: number; parts_ready: number }; b: { job_days: number; freight: number; parts_ready: number } };
+  benchmark_id: string;
 }

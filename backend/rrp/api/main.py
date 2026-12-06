@@ -136,6 +136,43 @@ def benchmark_replay(seed: int) -> dict:
             "benchmark_created": data.get("created_at"), "config": data["config"]}
 
 
+_q_cache: dict | None = None
+
+
+def _q_policy() -> dict:
+    global _q_cache
+    if _q_cache is None:
+        import json as _json
+        from rrp.data.fixtures import RESULTS_DIR
+        _q_cache = _json.loads((RESULTS_DIR / "q_policy.json").read_text())
+    return _q_cache
+
+
+@app.get("/api/benchmarks/compare")
+def benchmark_compare(seed: int, a: str, b: str, window: int = 7) -> dict:
+    """Two policies on one held-out seed, aligned by day, with the first decision difference."""
+    from rrp.learning.benchmark import POLICIES, evaluate_one
+    from rrp.learning.env import FOCUS, PART, RewardWeights, make_spec
+    from rrp.simulation.compare import compare_runs
+
+    data = get_store().latest_benchmark()
+    if data is None:
+        raise HTTPException(404, "No saved benchmark. Run: make benchmark")
+    for p in (a, b):
+        if p not in POLICIES:
+            raise HTTPException(422, f"Unknown policy {p}. Choose from {', '.join(POLICIES)}")
+    lo, hi = data["config"]["held_out_seeds"]
+    if not lo <= seed <= hi:
+        raise HTTPException(422, f"Seed must be a held-out seed between {lo} and {hi}")
+    q = _q_policy()
+    w = RewardWeights(**q["reward_weights"])
+    runs = {p: evaluate_one(seed, p, q["q_table"], w, trace=True) for p in (a, b)}
+    cmp = compare_runs(runs[a], runs[b], FOCUS, PART, window, w.job_day)
+    return {"seed": seed, "spec": make_spec(seed).as_dict(), "a": a, "b": b,
+            "labels": {a: data["policies"].get(a, a), b: data["policies"].get(b, b)},
+            "runs": runs, **cmp, "benchmark_id": data.get("benchmark_id")}
+
+
 @app.get("/api/runs")
 def list_runs(limit: int = 25) -> list[dict]:
     return get_store().list_runs(min(max(limit, 1), 200))

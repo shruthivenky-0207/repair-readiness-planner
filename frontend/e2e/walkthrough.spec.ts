@@ -72,3 +72,44 @@ test("walk-in spike: expedite sends only kits that complete a job", async ({ pag
   await expect(page.getByTestId("earlier-expedite")).toHaveText("5");
   await expect(page.getByText("PRR-X1")).toBeVisible();
 });
+
+test("side-by-side replay of transfer and expedite on one playhead", async ({ page }) => {
+  await page.goto("/?view=lab");
+  await expect(page.getByTestId("qty-transfer")).toHaveText("3");
+  await page.getByTestId("mode-compare").click();
+  await expect(page.getByTestId("pane-a")).toContainText("Transfer");
+  await expect(page.getByTestId("pane-b")).toContainText("Expedite");
+  await page.getByTestId("jump-difference").click();
+  await expect(page.getByTestId("diff-chosen").first()).toHaveText("transfer 3");
+  await expect(page.getByTestId("diff-chosen").nth(1)).toHaveText("expedite 5");
+  await page.getByTestId("step-forward").click();
+  await expect(page.getByTestId("compare-numbers")).toContainText("On day 1");
+  // full-run modeled cost carries the score arithmetic for each side
+  await expect(page.getByTestId("full-run-cost")).toContainText("45 + 15 x 12 = 225");
+  await expect(page.getByTestId("full-run-cost")).toContainText("240 + 15 x 0 = 240");
+  // add the donor repair without leaving compare mode
+  await page.getByTestId("add-donor-repair").click();
+  await expect(page.getByTestId("donor-feasible")).toContainText("2 kits");
+  await expect(page.getByTestId("full-run-cost")).toContainText("45 + 15 x 18 = 315");
+  await expect(page.getByTestId("recommendation-change")).toContainText("from Transfer to Expedite");
+});
+
+test("explain why the recommendation changed after the donor edit", async ({ page }) => {
+  await page.goto("/?view=lab");
+  await expect(page.getByTestId("qty-transfer")).toHaveText("3");
+  await page.getByTestId("add-donor-repair").click();
+  await expect(page.getByTestId("qty-transfer")).toHaveText("2");
+  await page.getByTestId("explain-why_changed").click();
+  await expect(page.getByTestId("explain-answer")).toContainText("45 + 15 x 12 = 225");
+  await expect(page.getByTestId("explain-answer")).toContainText("45 + 15 x 18 = 315");
+  await expect(page.getByTestId("explain-answer")).toContainText("from $16.25 to $10.83");
+});
+
+test("2D fallback supports side-by-side replay", async ({ page }) => {
+  await page.goto("/?view=lab&webgl=off");
+  await expect(page.getByTestId("qty-transfer")).toHaveText("3");
+  await page.locator("body").press("c");
+  await expect(page.getByTestId("webgl-fallback")).toHaveCount(2);
+  await page.locator("body").press("j");
+  await expect(page.getByTestId("difference-panel")).toBeVisible();
+});

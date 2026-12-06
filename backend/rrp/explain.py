@@ -12,11 +12,13 @@ INTERVIEW_INTENTS = {
     "why_transfer_qty": "Why is the transfer quantity what it is?",
     "extra_freight": "What does the extra expedite freight buy?",
     "why_recommended": "Why is this option recommended?",
+    "why_changed": "Why did the recommendation change after the donor edit?",
     "job_days": "How are job-days of waiting counted?",
     "delayed_shipment": "What happened to the normal kit shipment?",
 }
 
 KEYWORDS = [
+    ("why_changed", r"(chang|flip|switch|differ).*(recommend|answer|choice|decision)|(recommend|decision).*(chang|flip|switch)"),
     ("why_transfer_qty", r"transfer.*(quantit|fell|drop|two|three|2|3|many|how much)|donor|reserve|commit"),
     ("extra_freight", r"freight|expedit|\$|cost|pay|buy|worth|195"),
     ("delayed_shipment", r"delay|late|slip|shipment|eta"),
@@ -75,6 +77,26 @@ def explain_interview(result: dict, intent: str) -> dict:
             facts.append(f"{o['label']}: ${o['metrics']['freight']:,.0f} freight + {o['score_breakdown']['job_days']} job-days x "
                          f"${o['score_breakdown']['job_day_cost']:,.0f} = {o['score']:,.0f}.")
         facts.append(f"Recommended: {result['ranking']['recommended']}.")
+    elif intent == "why_changed":
+        if not change:
+            facts.append("This run has no donor edit, so there is nothing to compare against. Press Add donor repair, "
+                         "then ask again.")
+        else:
+            cost = result["inputs"]["job_day_cost"]
+            b, a = change["before"], {o["id"]: o for o in result["options"]}
+            facts.append(f"Before the edit the donor could release {change['before_qty']} kits; after adding "
+                         f"{change['added_job']} on day {change['added_job_day']} it can release {change['after_qty']} "
+                         f"({cap['formula']}).")
+            facts.append(f"Transfer before: {b['transfer']['score_arithmetic']}. Transfer after: "
+                         f"{a['transfer']['score_arithmetic']}. One fewer kit leaves one more job waiting for the "
+                         f"delayed shipment, adding {a['transfer']['metrics']['job_days_waiting'] - b['transfer']['job_days']} job-days.")
+            facts.append(f"Expedite is unchanged: {a['expedite']['score_arithmetic']}.")
+            if pw and pw["break_even_job_day_cost"] is not None:
+                facts.append(f"The extra ${pw['extra_freight_expedite_vs_transfer']:,.0f} of expedite freight now avoids "
+                             f"{pw['extra_job_days_avoided']} job-days instead of {b['transfer']['job_days']}, so the "
+                             f"break-even falls from ${change['before_break_even']:,.2f} to ${pw['break_even_job_day_cost']:,.2f} "
+                             f"per job-day. At ${cost:,.0f} the recommendation moves from {change['before_recommended']} "
+                             f"to {change['after_recommended']}.")
     elif intent == "job_days":
         facts.append("A job adds one job-day for each simulated day after its requested day that ends without a complete "
                      "kit reserved. Parts-ready jobs and future jobs add nothing.")
