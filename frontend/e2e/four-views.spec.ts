@@ -166,3 +166,24 @@ test("older links open the matching view or evidence section", async ({ page }) 
   await page.goto("/?view=replenishment");
   await expect(page.getByTestId("ev-replenishment")).toHaveAttribute("open", "");
 });
+
+test("Leadership leads with part availability and SLA KPIs and their charts", async ({ page }) => {
+  await page.goto("/?day=1");
+  await upToDate(page);
+  await expect(page.getByTestId("kpi-availability")).toContainText("Part availability");
+  await expect(page.getByTestId("kpi-availability")).toContainText("80%");
+  await expect(page.getByTestId("kpi-sla")).toContainText("67%");
+  await expect(page.getByTestId("kpi-sla-count")).toHaveText("4 of 6 repairs have parts by their need date");
+  await expect(page.getByTestId("kpi-sla")).toContainText("Below the 95% target");
+  await expect(page.getByTestId("status-donut-ready")).toContainText("4");
+  await expect(page.getByTestId("status-donut-arriving")).toContainText("2");
+  await expect(page.getByTestId("kpi-sla-options")).toContainText("17%");
+  await expect(page.getByTestId("kpi-sla-options")).toContainText("100%");
+  await expect(page.getByTestId("kpi-cost-options")).toContainText("$225");
+  await expect(page.getByTestId("kpi-network")).toContainText("Repair SLA by replenishment policy");
+  // switching the plan to Wait moves the SLA gauge
+  await page.getByTestId("tab-twin").click();
+  await page.getByTestId("ctl-option-wait").click();
+  await page.getByTestId("tab-leadership").click();
+  await expect(page.getByTestId("kpi-sla")).toContainText("17%");
+});

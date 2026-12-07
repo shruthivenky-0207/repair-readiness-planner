@@ -11,7 +11,7 @@ It answers four planning questions for a new service center:
 
 This is an independent portfolio project. It is not affiliated with Tesla and makes no claims about Tesla's systems, data, or policies. Facilities, parts, costs, jobs, and disruptions are synthetic. One benchmark mode borrows the month-to-month shape of demand from a public dataset, described under [External data](#external-data).
 
-![Leadership view: one missing part is holding up five repairs, the transfer decision, three measures, and the repair readiness strip](docs/screenshots/leadership.png)
+![Leadership KPI dashboard: part availability and repair SLA gauges against a 95% target, repair status donut, readiness over the run, SLA and cost by option, kit stock by site, days late by repair, and the network service level across 300 scenarios](docs/screenshots/leadership.png)
 
 The dashboard has four connected views on one shared scenario: **Leadership**, **Planner**, **Digital Twin**, and **Forecast & Impact**.
 
@@ -56,8 +56,8 @@ curl -s http://localhost:5173/api/health
 
 One path through all four views. Every view reads the same completed run, so the run id in the header stays the same as you switch tabs.
 
-1. **Leadership (0:00).** Open http://localhost:5173. The headline reads **One missing part is holding up five repairs.** SH-1001 with 5 mounting kits is 5 days late and now lands on day 7. The decision line says **Transfer 3 mounting kits from Cedar Hollow today: 4 of 6 jobs have all parts by day 1, the rest by day 7.** The three measures: 4 of 6 jobs with all parts by day 1, 3 jobs sooner than the baseline (Opening scenario, Wait), and +$45 extra freight. Click **Select transfer as the plan**.
-2. **Readiness strip (0:15).** Six tiles in three groups: ready today (PRR-J1), projected ready by day 1 (PRR-J2, PRR-J3, PRR-J4), still waiting after day 1 (PRR-J5, PRR-J6). Click **PRR-J5** for the reason it waits and a link to its bay in the twin. The paired dots below compare the baseline and this run on five measures, each on its own scale with the difference written out.
+1. **Leadership (0:00).** Open http://localhost:5173 and pick day 1. The alert reads **One missing part is holding up five repairs.**, and the recommendation is **Transfer 3 mounting kits from Cedar Hollow**. The KPI row shows part availability 80% and the repair SLA 67% (4 of 6 repairs have parts by their need date), both against a 95% target and up from the baseline; 4 of 6 repairs with all parts; 2.0 days late on average; and a $225 plan cost. The charts show why: the SLA by option (Wait 17%, Transfer 67%, Expedite 100%), cost by option ($450, $225, $240), and mounting kits at 60% availability while actuators are at 100%. Click **Select transfer as the plan**.
+2. **Days late by repair (0:15).** Each repair has a bar for the plan and one for the baseline. Click **PRR-J5** for the reason it still waits until day 7 and a link to its bay in the twin. Below, the network section shows the repair SLA and mean cost of four replenishment policies across 300 simulated scenarios.
 3. **Digital Twin, donor shelf (0:30).** Open **Digital Twin** and click **Go to donor stock**. The camera moves inside Cedar Hollow to the mounting kit bin. The inspection panel lists 6 kits: 2 committed to CDH-J1 and CDH-J2, 1 protected, 3 transferable.
 4. **Add a donor repair (0:45).** In the walkthrough panel, click step 4, **Add a donor repair** (or tick **Donor repair at Cedar Hollow** in the controls). The header shows **Calculating** with the pending change until the new run lands. Then committed kits go from 2 to 3 and transferable kits fall from **3 to 2**. The plan stays Transfer, now 2 kits, and the header notes that Expedite now ranks first.
 5. **Forecast & Impact (1:00).** Open **Forecast & Impact**. Three timelines share one day cursor: supply to Prairie Ridge, kits on hand, and jobs with all parts. The trace on the right reads: donor repair added, kits committed 2 to 3, kits free to transfer 3 to 2, transfer shipment 3 kits to 2 kits arriving day 1, jobs with all parts on day 1 4 to 3, waiting job-days 12 to 18. **Replay this change in the Digital Twin** goes back to the donor shelf.
@@ -67,7 +67,7 @@ One path through all four views. Every view reads the same completed run, so the
 
 | View | Question it answers | What is on it |
 | --- | --- | --- |
-| Leadership | What is wrong, what do we do, and what does it buy? | Headline, one-sentence decision, three measures, repair readiness strip, paired-dot comparison with the baseline, methods behind a details panel |
+| Leadership | Are parts available and are we meeting the repair SLA? | Alert and recommended action; KPI cards for part availability, repair SLA, repairs with all parts, average days late, and plan cost, each against the baseline; repair status donut; readiness over the run; SLA and cost by option; kit stock by site; days late by repair; part availability by part; network SLA and cost by policy |
 | Planner | Which action, how many, from where, by when, for which jobs? | Ranked action queue with alternatives, donor commitments, inventory position and feasibility; repair deadline timeline (proposed or baseline); stock-to-action flow |
 | Digital Twin | Where are the parts and the trucks, and what changes when an input changes? | Real-time 3D network and facility interiors (receiving dock, racks, staging, service bays), walkthrough, docked scenario controls, inspection panel, shared playhead, camera shortcuts, 2D fallback |
 | Forecast & Impact | How does the change play out over the run? | Baseline and current run on one axis: supply events, kits on hand, jobs with all parts; first downstream change traced step by step; side summary; evidence (opening stock, policy benchmark, replenishment) |
@@ -96,6 +96,10 @@ Share link parameters: `view` (leadership, planner, twin, forecast), `delay`, `d
 
 | Measure | Definition |
 | --- | --- |
+| Part availability | On the selected day, units of each part on the Prairie Ridge shelf (free plus reserved) against units the repairs not yet completed need, capped at the need and summed over parts. |
+| Repair SLA met | Share of booked Prairie Ridge repairs whose parts are all reserved on or before their need date. The 95% target is a setting of this demo, shown as a dashed line or a tick on the gauge. |
+| Average days late | Waiting job-days divided by the number of booked repairs. |
+| Network repair SLA | The benchmark's pooled on-time parts-ready rate for each policy over 300 held-out 60-day scenarios. |
 | Jobs with all parts by day X | Prairie Ridge jobs whose kit is fully reserved on or before the selected day X, shown as "4 of 6". |
 | Jobs sooner than the baseline | Jobs whose parts-ready day is earlier in this run than in the baseline run. A job unresolved in the baseline counts as later than any ready day. |
 | Extra freight | Added freight of the plan minus added freight of the baseline plan, both measured over Wait. |
@@ -377,7 +381,7 @@ make test        # 82 backend tests: KPI contract (waiting formula, no jobs due,
                  # tie counting and pair orientation, cost reconciliation, seed 50008, conservation, CP-SAT, policies
 make typecheck   # frontend TypeScript check
 make build       # frontend production build
-make e2e         # 21 Playwright tests: the full four-view path (transfer 3 to 2 kits, one run id everywhere),
+make e2e         # 22 Playwright tests: Leadership KPIs and charts, the full four-view path (transfer 3 to 2 kits, one run id everywhere),
                  # Planner job to twin bay to Forecast marker, rapid edits, tab switches and reload, pinned baseline,
                  # keyboard, reduced motion, WebGL fallback, 390 px layout, older links, opening stock,
                  # replenishment, benchmark scorecard, seed 50008 reconciliation, example replays
