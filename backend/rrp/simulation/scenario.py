@@ -14,7 +14,7 @@ from rrp.domain.models import Network
 from rrp.planning.feasibility import feasible_actions, shortfall_until, transfer_capacity
 from rrp.simulation.compare import location_series, markers
 from rrp.simulation.engine import Dispatch, job_metrics, location_inventory_value, need_day, run, waiting_days_through
-from rrp.simulation.state import JobState, SimState, Shipment
+from rrp.simulation.state import JobState, RouteDisruption, SimState, Shipment
 
 RANKING_RULE = (
     "Score = freight + job-day cost x (job-days waiting at the new center + donor shortage job-days). "
@@ -29,6 +29,26 @@ class ScenarioInputs:
     donor_extra_job: bool = False
     job_day_cost: float | None = None
     demand_extra_jobs: int = 0
+    # recovery lead times in days; None keeps the network route's lead time. Only slower than the network
+    # route is allowed, because the network lead is the fastest the carrier quotes.
+    transfer_lead_days: int | None = None
+    expedite_lead_days: int | None = None
+
+
+def _lead_overrides(cfg: InterviewScenarioConfig, net: Network, inputs: ScenarioInputs) -> dict[str, int]:
+    """Extra days per recovery route, from the requested lead times."""
+    out: dict[str, int] = {}
+    for o in cfg.options:
+        if not o.route:
+            continue
+        route = next(r for r in net.routes if r.id == o.route)
+        want = inputs.transfer_lead_days if o.id == "transfer" else inputs.expedite_lead_days if o.id == "expedite" else None
+        if want is not None:
+            if want < route.lead_days:
+                raise ValueError(f"{o.id} lead time {want} is faster than the route's {route.lead_days} days")
+            if want > route.lead_days:
+                out[route.id] = want - route.lead_days
+    return out
 
 
 def build_state(cfg: InterviewScenarioConfig, net: Network, inputs: ScenarioInputs) -> SimState:
@@ -54,6 +74,8 @@ def build_state(cfg: InterviewScenarioConfig, net: Network, inputs: ScenarioInpu
         jobs.append(base.model_copy(update={"id": f"PRR-X{i + 1}", "requested_day": 1, "label": "Demand spike job"}))
     for job in jobs:
         state.jobs[job.id] = JobState(job=job)
+    for route_id, extra in _lead_overrides(cfg, net, inputs).items():
+        state.route_disruptions.append(RouteDisruption(route_id, 0, cfg.horizon_days + 30, extra_days=extra))
     return state
 
 
@@ -83,6 +105,11 @@ class ScriptedOption:
         if qty <= 0:
             return []
         return [Dispatch(opt, self.part, self.location, qty, f"day-0 {opt.kind}")]
+
+
+def _lead_of(cfg: InterviewScenarioConfig, net: Network, option_id: str, want: int | None) -> int:
+    o = next(o for o in cfg.options if o.id == option_id)
+    return want if want is not None else next(r.lead_days for r in net.routes if r.id == o.route)
 
 
 def _event_dict(e) -> dict:
@@ -198,7 +225,9 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
     change = None
     if inputs.donor_extra_job:
         base_inputs = ScenarioInputs(delay_days=inputs.delay_days, donor_extra_job=False,
-                                     job_day_cost=inputs.job_day_cost, demand_extra_jobs=inputs.demand_extra_jobs)
+                                     job_day_cost=inputs.job_day_cost, demand_extra_jobs=inputs.demand_extra_jobs,
+                                     transfer_lead_days=inputs.transfer_lead_days,
+                                     expedite_lead_days=inputs.expedite_lead_days)
         before = transfer_capacity(build_state(cfg, net, base_inputs), cfg.donor_location, cfg.focus_part, 0)
         prior = evaluate_interview(base_inputs, cfg)
         change = {"before_qty": before.feasible_qty, "after_qty": cap.feasible_qty,
@@ -226,7 +255,9 @@ def evaluate_interview(inputs: ScenarioInputs, cfg: InterviewScenarioConfig | No
         "scenario_name": cfg.name,
         "inputs": {"delay_days": inputs.delay_days, "donor_extra_job": inputs.donor_extra_job,
                    "job_day_cost": job_day_cost, "horizon_days": horizon,
-                   "demand_extra_jobs": inputs.demand_extra_jobs},
+                   "demand_extra_jobs": inputs.demand_extra_jobs,
+                   "transfer_lead_days": _lead_of(cfg, net, "transfer", inputs.transfer_lead_days),
+                   "expedite_lead_days": _lead_of(cfg, net, "expedite", inputs.expedite_lead_days)},
         "snapshot": {
             "focus_location": cfg.focus_location,
             "focus_part": cfg.focus_part,

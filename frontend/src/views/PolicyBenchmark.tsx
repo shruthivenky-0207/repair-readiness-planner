@@ -7,13 +7,19 @@ import type { CameraPreset, SceneModel, SceneShipment } from "../scene/NetworkSc
 import { CameraTools, Viewport, useTimeline } from "../scene/Stage";
 import { STATE_COLORS } from "../scene/geometry";
 import { LineChart } from "../components/Charts";
+import { ChartCard, DotRows, Legend, LinesChart, ScatterChart, type Shape } from "../components/DashCharts";
 import { MARKER_LEGEND, Timeline } from "../components/Timeline";
 import { CompareNumbers, CompareStage, DifferencePanel, versus, type CompareSide } from "../components/CompareStage";
 import { Def, KPI } from "../lib/kpi";
 import { copyLink, setViewParams } from "../lib/links";
 
+/** Validated as a set (all pairs, light surface): worst CVD separation 12.6, normal-vision 16.5. */
 export const POLICY_COLORS: Record<PolicyName, string> = {
-  fixed_minmax: "#8c9aa5", adaptive_rule: "#3f6e9e", rolling_horizon: "#9a4d8f", q_learning: "#a0522d",
+  fixed_minmax: "#5c6b75", adaptive_rule: "#257de0", rolling_horizon: "#f47230", q_learning: "#00b894",
+};
+/** A second encoding beside color, so a policy is never identified by hue alone. */
+export const POLICY_SHAPE: Record<PolicyName, Shape> = {
+  fixed_minmax: "square", adaptive_rule: "circle", rolling_horizon: "diamond", q_learning: "triangle",
 };
 export const SHORT: Record<PolicyName, string> = {
   fixed_minmax: "Fixed min/max", adaptive_rule: "Adaptive + rule", rolling_horizon: "Rolling horizon", q_learning: "Q-learning",
@@ -93,7 +99,6 @@ export function diffSentence(d: PairStats, baseLabel: string): { text: string; u
     ? { text: `${money(Math.abs(d.mean), 2)} ${dir} observed mean cost than ${baseLabel} on the same seeds (${ci}); the interval crosses zero, so the advantage is uncertain`, uncertain: true }
     : { text: `${money(Math.abs(d.mean), 2)} ${dir} mean cost than ${baseLabel} on the same seeds (${ci})`, uncertain: false };
 }
-const share = (k: number, n: number) => (n ? `${Math.round((k / n) * 100)}%` : "");
 
 interface Link { dataset: DatasetName | null; seed: number | null; a: PolicyName | null; b: PolicyName | null; day: number | null }
 /** A copied address restores dataset, seed, baseline (a), compared policy (b), and day on first load. */
@@ -104,19 +109,18 @@ function linkParams(): Link {
   const int = (k: string) => (q.get(k) !== null && Number.isFinite(Number(q.get(k))) ? Math.round(Number(q.get(k))) : null);
   return {
     dataset: ds === "external" || ds === "synthetic" ? (ds as DatasetName) : null,
-    seed: int("seed"), a: pol(q.get("a")) ?? pol(q.get("baseline")), b: pol(q.get("b")), day: int("day"),
+    seed: int("seed"), a: pol(q.get("a")) ?? pol(q.get("baseline")), b: pol(q.get("b")), day: int("bday"),
   };
 }
 export function replayLink(ds: DatasetName, seed: number, a: PolicyName, b: PolicyName, day: number | null) {
-  const q = new URLSearchParams({ view: "benchmark", dataset: ds, seed: String(seed), a, b });
-  if (day !== null) q.set("day", String(day));
+  const q = new URLSearchParams({ view: "forecast", sec: "benchmark", dataset: ds, seed: String(seed), a, b });
+  if (day !== null) q.set("bday", String(day));
   return `${window.location.pathname}?${q}`;
 }
 
 export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; reducedMotion: boolean }) {
   const link = useMemo(linkParams, []);
   const bench = useLatest<BenchmarkSummary>();
-  const otherBench = useLatest<BenchmarkSummary>();
   const cmp = useLatest<CompareResponse>();
   const grid = useLatest<OpeningGrid>();
   const [dataset, setDataset] = useState<DatasetName>(link.dataset ?? "synthetic");
@@ -139,8 +143,6 @@ export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; 
     if (loadedDataset.current !== dataset) setSeed(null);
     loadedDataset.current = dataset;
     bench.run(dataset, (s) => api.get<BenchmarkSummary>(`/api/benchmarks/latest?dataset=${dataset}`, s));
-    const other = dataset === "synthetic" ? "external" : "synthetic";
-    otherBench.run(other, (s) => api.get<BenchmarkSummary>(`/api/benchmarks/latest?dataset=${other}`, s));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataset]);
 
@@ -190,7 +192,7 @@ export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; 
   // the address always describes the screen, so a copied link reopens it
   useEffect(() => {
     if (seed === null || !pair) return;
-    setViewParams("benchmark", { dataset, seed, a: pair[0], b: pair[1], day: tl.day, baseline: null });
+    setViewParams("forecast", { sec: "benchmark", dataset, seed, a: pair[0], b: pair[1], bday: tl.day, baseline: null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataset, seed, pair?.[0], pair?.[1], tl.day]);
 
@@ -260,7 +262,7 @@ export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; 
         <span className="small muted" aria-live="polite">{copied === true ? "Link copied" : copied === false ? "Copy failed: use the address bar" : ""}</span>
       </div>
 
-      <Scorecard b={b} R={R} order={order} baseline={baseline} best={best} runnerUp={runnerUp} other={b === bench.data ? otherBench.data : null}
+      <Scorecard b={b} R={R} order={order} baseline={baseline} best={best} runnerUp={runnerUp}
         onReplay={(s, p) => { setCompared(p); setSeed(s); load(s, [baseline, p], dataset); document.getElementById("bm-scenario")?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" }); }} />
 
       <section className="bm-scope" id="bm-scenario" aria-labelledby="scope-scenario">
@@ -296,8 +298,11 @@ export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; 
             </div>
             <div>
               {c.first_difference ? (
-                <DifferencePanel detail={c.first_difference} labels={[SHORT[c.a], SHORT[c.b]]} colors={[POLICY_COLORS[c.a], POLICY_COLORS[c.b]]}
-                  title={`First decision difference: day ${c.first_difference.day}`} />
+                <details className="ld-more" data-testid="first-difference">
+                  <summary>Where they first differ: day {c.first_difference.day}</summary>
+                  <DifferencePanel detail={c.first_difference} labels={[SHORT[c.a], SHORT[c.b]]} colors={[POLICY_COLORS[c.a], POLICY_COLORS[c.b]]}
+                    title={`First decision difference: day ${c.first_difference.day}`} />
+                </details>
               ) : <p className="small muted" data-testid="no-difference">The two policies make the same decision every day of this scenario.</p>}
             </div>
           </div>
@@ -320,10 +325,6 @@ export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; 
             <label className="small"><input type="checkbox" checked={sideBySide} onChange={(e) => setSideBySide(e.target.checked)} data-testid="side-by-side" /> Side by side</label>
             <button className="btn" onClick={() => jump(c.first_difference?.day)} disabled={!c.first_difference} data-testid="jump-difference">First decision difference</button>
             <button className="btn" onClick={() => jump(nextDiff)} disabled={nextDiff === undefined} data-testid="next-difference">Next difference</button>
-            <span className="small muted">
-              {c.difference_days.length} {c.difference_days.length === 1 ? "day" : "days"} with different decisions.
-              {c.waiting_divergence_day !== null ? ` Overdue jobs first differ on day ${c.waiting_divergence_day}.` : " Overdue jobs never differ."}
-            </span>
           </div>
           {sideBySide ? (
             <CompareStage sides={sides} tl={tl} reducedMotion={reducedMotion} preset={preset} setPreset={setPreset}
@@ -362,11 +363,74 @@ export default function PolicyBenchmark({ net, reducedMotion }: { net: Network; 
   );
 }
 
+/* ---------- dashboard charts ---------- */
+
+const usd0 = (v: number) => `$${Math.round(v).toLocaleString("en-US")}`;
+const seriesOf = (order: PolicyName[]) => order.map((p) => ({ id: p, label: SHORT[p], color: POLICY_COLORS[p], shape: POLICY_SHAPE[p] }));
+
+function TradeoffChart({ R, order, baseline, best }: { R: DatasetBlock; order: PolicyName[]; baseline: PolicyName; best: PolicyName }) {
+  const pts = order.filter((p) => R.service[p].pooled_on_time_rate !== null).map((p) => {
+    const t = R.summary[p].total_cost;
+    return {
+      id: p, label: SHORT[p] + (p === baseline ? " (baseline)" : ""), color: POLICY_COLORS[p], shape: POLICY_SHAPE[p],
+      x: R.service[p].pooled_on_time_rate! * 100, y: t.mean, lo: t.lo ?? undefined, hi: t.hi ?? undefined,
+      tip: <>
+        <b>{SHORT[p]}{p === best ? ", lowest cost" : ""}</b>
+        <div className="dc-tip-row">Mean cost<span className="tnum">{money(t.mean, 2)}</span></div>
+        <div className="dc-tip-row">95% CI<span className="tnum">{money(t.lo ?? t.mean, 0)} to {money(t.hi ?? t.mean, 0)}</span></div>
+        <div className="dc-tip-row">On time<span className="tnum">{pct(R.service[p].pooled_on_time_rate!, 1)}</span></div>
+        <div className="dc-tip-row">Waiting job-days<span className="tnum">{num(R.summary[p].job_days.mean, 2)}</span></div>
+      </>,
+    };
+  });
+  if (pts.length < 2) return null;
+  return (
+    <ChartCard title="Cost against service" testId="chart-tradeoff"
+      note="Mean modeled cost per scenario, with its 95% interval, against the share of due jobs made parts-ready on time.">
+      <ScatterChart points={pts} fx={(v) => `${+v.toFixed(1)}%`} fy={usd0} xTitle="On-time parts-ready rate" yTitle="Mean cost per scenario" better="Lower and further right is better" xCap={100} />
+    </ChartCard>
+  );
+}
+
+function ScoreCharts({ b, R, order }: { b: BenchmarkSummary; R: DatasetBlock; order: PolicyName[] }) {
+  const series = seriesOf(order);
+  const sens = R.job_day_sensitivity;
+  const jd = b.config.reward_weights.job_day;
+  const leader = sens.find((r) => r.job_day_cost === jd)?.ranking[0];
+  const conds = Object.entries(R.by_condition).sort((x, y) => (x[0] === "no disruption" ? -1 : y[0] === "no disruption" ? 1 : x[0].localeCompare(y[0])));
+  const parts = [
+    { k: "freight", label: "Freight" }, { k: "holding", label: "Holding stock" },
+    { k: "waiting", label: "Prairie Ridge waiting" }, { k: "donor", label: "Cedar Hollow waiting" },
+  ] as const;
+  return (
+    <div className="dc-grid" data-testid="bench-charts">
+      <ChartCard title="Which policy wins as waiting gets more expensive" testId="chart-sensitivity"
+        note={<>Mean cost per scenario at each price of a waiting job-day. The benchmark uses {money(jd)}{leader ? <>, where {SHORT[leader]} is lowest</> : null}.</>}>
+        <LinesChart x={sens.map((r) => r.job_day_cost)} xTitle="Cost of one waiting job-day" fx={(v) => `$${v}`} fy={usd0} zero={false}
+          tipTitle={(v) => `At $${v} per job-day`} cursor={jd} cursorLabel={`$${jd} used`}
+          series={order.map((p) => ({ id: p, label: SHORT[p], color: POLICY_COLORS[p], values: sens.map((r) => r.mean_cost[p]) }))} />
+      </ChartCard>
+      <ChartCard title="Cost by disruption type" testId="chart-conditions"
+        note="Mean cost per scenario among scenarios with that disruption. A scenario can have more than one, so the groups overlap.">
+        <Legend items={series} />
+        <DotRows series={series} fx={usd0} xTitle="Mean cost per scenario"
+          rows={conds.map(([c, v]) => ({ label: c[0].toUpperCase() + c.slice(1), sub: `${v.scenarios} scenarios`, values: Object.fromEntries(order.map((p) => [p, v[p].total_cost])) }))} />
+      </ChartCard>
+      <ChartCard title="Where the cost comes from" testId="chart-components"
+        note="Mean per scenario. The four parts add up to each policy's mean cost.">
+        <Legend items={series} />
+        <DotRows series={series} fx={usd0} xTitle="Mean cost per scenario" zero
+          rows={parts.map(({ k, label }) => ({ label, values: Object.fromEntries(order.map((p) => [p, R.cost_parts_mean[p][k]])) }))} />
+      </ChartCard>
+    </div>
+  );
+}
+
 /* ---------- scope 1: across held-out scenarios ---------- */
 
-function Scorecard({ b, R, order, baseline, best, runnerUp, other, onReplay }: {
+function Scorecard({ b, R, order, baseline, best, runnerUp, onReplay }: {
   b: BenchmarkSummary; R: DatasetBlock; order: PolicyName[]; baseline: PolicyName; best: PolicyName; runnerUp: PolicyName;
-  other: BenchmarkSummary | null; onReplay: (seed: number, policy: PolicyName) => void;
+  onReplay: (seed: number, policy: PolicyName) => void;
 }) {
   const n = R.scenario_count;
   const svc = R.service;
@@ -374,27 +438,24 @@ function Scorecard({ b, R, order, baseline, best, runnerUp, other, onReplay }: {
   const vsRunner = runnerUp !== baseline && best !== runnerUp ? pairVs(R, best, runnerUp) : null;
   const ex = best !== baseline ? R.pair_examples[`${best}|${baseline}`] : null;
   const rate = (p: PolicyName) => svc[p].pooled_on_time_rate;
-  const rateText = (p: PolicyName) => rate(p) === null ? "no jobs due" : `${pct(rate(p)!, 1)} (${num(svc[p].on_time_jobs)} of ${num(svc[p].jobs_due)} due jobs)`;
-  const otherTop = other && other.dataset !== b.dataset ? other.result.ranking_by_mean_cost[0] : null;
+  const rateText = (p: PolicyName) => rate(p) === null ? "no jobs due" : pct(rate(p)!, 1);
   return (
     <section className="bm-scope" aria-labelledby="scope-all" data-testid="scorecard">
       <header className="bm-scope-head"><h3 id="scope-all">Across {n} held-out scenarios</h3>
         <span className="small muted">{DATASET_LABEL[b.dataset]}, seeds {b.config.held_out_seeds[0]} to {b.config.held_out_seeds[1]}, never used in training or tuning</span></header>
+      <div className="bm-top">
       <div className="bm-verdict" data-testid="recommendation">
         <span className="ld-rec-k">Lowest observed mean <Def id="operating_cost">modeled operating cost</Def></span>
         <h2 data-testid="bench-best">{SHORT[best]}: {money(R.summary[best].total_cost.mean, 2)} per 60-day scenario</h2>
         {vsBase ? (
           <p data-testid="verdict-baseline">
-            Versus the baseline: {diffSentence(vsBase, SHORT[baseline]).text}. Lower in {vsBase.lower} ({share(vsBase.lower, vsBase.scenarios)}),
-            tied in {vsBase.tie} ({share(vsBase.tie, vsBase.scenarios)}), higher in {vsBase.higher} ({share(vsBase.higher, vsBase.scenarios)}) of {vsBase.scenarios} scenarios.
+            Versus the baseline: {diffSentence(vsBase, SHORT[baseline]).text}. Cheaper in {vsBase.lower} of {vsBase.scenarios} scenarios.
           </p>
         ) : <p data-testid="verdict-baseline">The baseline, {SHORT[baseline]}, has the lowest observed mean itself.</p>}
         {vsRunner && <p data-testid="verdict-runner">Versus the runner-up: {diffSentence(vsRunner, SHORT[runnerUp]).text}.</p>}
         <p data-testid="verdict-service">
-          No service target is set, so this ranks cost only. Service trade-off: {SHORT[best]} readies {rateText(best)} on time and ends {svc[best].scenarios_ending_overdue} of {n} scenarios with overdue jobs
-          {best !== baseline && <>; {SHORT[baseline]} readies {rateText(baseline)} and ends {svc[baseline].scenarios_ending_overdue}</>}.
+          Ranked on cost only. On-time rate: {SHORT[best]} {rateText(best)}{best !== baseline && <>, {SHORT[baseline]} {rateText(baseline)}</>}.
         </p>
-        {otherTop && <p className="small muted" data-testid="bench-headline">On the {DATASET_LABEL[other!.dataset]} the lowest observed mean is {SHORT[otherTop]}{otherTop === best ? " as well" : ", so the answer depends on the demand data"}.</p>}
         {ex && (
           <div className="row-actions">
             {ex.largest_win && <button className="btn" data-testid="example-win" onClick={() => onReplay(ex.largest_win!.seed, best)}>Replay a meaningful difference: seed {ex.largest_win.seed}, {money(Math.abs(ex.largest_win.gap), 2)} lower</button>}
@@ -402,56 +463,83 @@ function Scorecard({ b, R, order, baseline, best, runnerUp, other, onReplay }: {
           </div>
         )}
       </div>
+      <TradeoffChart R={R} order={order} baseline={baseline} best={best} />
+      </div>
+      <ScoreCharts b={b} R={R} order={order} />
       <div className="bm-table-wrap">
         <table className="cmp bm-card" data-testid="bench-table">
           <thead>
             <tr><th scope="col">Per 60-day scenario</th>{order.map((p) => (
               <th key={p} scope="col" className={p === baseline ? "base" : p === best ? "rec" : ""}>
                 <i className="sw" style={{ background: POLICY_COLORS[p] }} />{SHORT[p]}
-                {p === baseline && <div className="badge">baseline</div>}{p === best && <div className="badge go">lowest mean cost</div>}
+                {p === baseline && <div className="badge">baseline</div>}{p === best && <div className="badge go">lowest cost</div>}
               </th>))}</tr>
           </thead>
           <tbody>
-            <tr><th scope="row"><Def id="on_time_rate">On-time parts-ready rate</Def><div className="muted small">pooled over due jobs</div></th>
-              {order.map((p) => <td key={p} data-testid={`ontime-${p}`}>{rate(p) === null ? "No jobs due" : <><b>{pct(rate(p)!, 1)}</b><div className="muted small">{num(svc[p].on_time_jobs)} of {num(svc[p].jobs_due)} jobs</div></>}</td>)}</tr>
-            <tr><th scope="row"><Def id="waiting_job_days">Waiting job-days</Def><div className="muted small">mean, 90th percentile</div></th>
-              {order.map((p) => <td key={p} data-testid={`jobdays-${p}`}>{num(R.summary[p].job_days.mean, 2)}<div className="muted small">p90 {num(R.summary[p].job_days.p90, 1)}</div></td>)}</tr>
-            <tr><th scope="row"><Def id="overdue_at_close">Scenarios ending with overdue jobs</Def><div className="muted small">mean overdue at close of day 59</div></th>
-              {order.map((p) => <td key={p} data-testid={`overdue-${p}`}>{svc[p].scenarios_ending_overdue} of {n}<div className="muted small">{num(R.summary[p].overdue_at_close?.mean ?? 0, 2)} jobs</div></td>)}</tr>
-            <tr><th scope="row"><Def id="donor_job_days">Cedar Hollow waiting job-days</Def><div className="muted small">donor impact, mean</div></th>
-              {order.map((p) => <td key={p} data-testid={`donor-${p}`}>{num(R.summary[p].donor_shortage_job_days.mean, 3)}<div className="muted small">{money(R.cost_parts_mean[p].donor, 2)} charged</div></td>)}</tr>
-            <tr className="score-row"><th scope="row"><Def id="operating_cost">Mean modeled operating cost</Def><div className="muted small">plus or minus 95% CI of the mean</div></th>
-              {order.map((p) => <td key={p} data-testid={`mean-${p}`}><b>{money(R.summary[p].total_cost.mean, 2)}</b><div className="muted small">{money(R.summary[p].total_cost.ci95, 2)}</div></td>)}</tr>
-            <tr><th scope="row"><Def id="paired_difference">Paired difference vs {SHORT[baseline]}</Def></th>
+            <tr><th scope="row"><Def id="on_time_rate">On-time parts-ready rate</Def></th>
+              {order.map((p) => <td key={p} data-testid={`ontime-${p}`}>{rate(p) === null ? "No jobs due" : pct(rate(p)!, 1)}</td>)}</tr>
+            <tr><th scope="row"><Def id="waiting_job_days">Waiting job-days</Def></th>
+              {order.map((p) => <td key={p} data-testid={`jobdays-${p}`}>{num(R.summary[p].job_days.mean, 2)}</td>)}</tr>
+            <tr className="score-row"><th scope="row"><Def id="operating_cost">Mean modeled operating cost</Def></th>
+              {order.map((p) => <td key={p} data-testid={`mean-${p}`}><b>{money(R.summary[p].total_cost.mean, 2)}</b></td>)}</tr>
+            <tr><th scope="row"><Def id="paired_difference">Versus {SHORT[baseline]}, same seeds</Def></th>
               {order.map((p) => {
                 if (p === baseline) return <td key={p} className="muted">baseline</td>;
                 const d = pairVs(R, p, baseline)!;
                 const s = diffSentence(d, SHORT[baseline]);
                 return <td key={p} data-testid={`paired-${p}`} className={s.uncertain ? "uncertain" : ""}>
                   <span className={d.mean < 0 ? "pos" : "neg"}>{money(Math.abs(d.mean), 2)} {d.mean < 0 ? "lower" : "higher"}</span>
-                  <div className="muted small">CI {ciText(d.lo, d.hi)}{s.uncertain ? ", uncertain" : ""}</div></td>;
-              })}</tr>
-            <tr><th scope="row"><Def id="wins_ties_losses">Lower, tie, higher vs {SHORT[baseline]}</Def></th>
-              {order.map((p) => {
-                if (p === baseline) return <td key={p} className="muted">baseline</td>;
-                const d = pairVs(R, p, baseline)!;
-                return <td key={p} data-testid={`outcomes-${p}`}>{d.lower} / {d.tie} / {d.higher}<div className="muted small">{share(d.lower, d.scenarios)} / {share(d.tie, d.scenarios)} / {share(d.higher, d.scenarios)}</div></td>;
-              })}</tr>
-            <tr className="group"><td colSpan={order.length + 1}>Cost breakdown, mean per scenario (sums to the mean modeled operating cost)</td></tr>
-            {(["waiting", "freight", "holding", "donor"] as const).map((k) => (
-              <tr key={k}><th scope="row">{{ waiting: `Prairie Ridge waiting job-days x ${money(b.config.reward_weights.job_day)}`, freight: "Total simulated freight x 1", holding: `Holding, kit-days x ${money(b.config.reward_weights.holding_per_kit_day, 2)}`, donor: `Cedar Hollow waiting job-days x ${money(b.config.reward_weights.donor_job_day)}` }[k]}</th>
-                {order.map((p) => <td key={p} data-testid={`part-${k}-${p}`}>{money(R.cost_parts_mean[p][k], 2)}</td>)}</tr>
-            ))}
-            <tr className="sum-row"><th scope="row">Sum of components<div className="muted small">added before rounding; equals the mean above</div></th>
-              {order.map((p) => {
-                const sum = Object.values(R.cost_parts_mean[p]).reduce((x, y) => x + y, 0);
-                const ok = Math.abs(sum - R.summary[p].total_cost.mean) < 0.005;
-                return <td key={p} data-testid={`part-sum-${p}`} className={ok ? "" : "neg"}>{money(sum, 2)}{ok ? "" : " (does not reconcile)"}</td>;
+                  {s.uncertain && <span className="muted small"> (uncertain)</span>}</td>;
               })}</tr>
           </tbody>
         </table>
       </div>
-      <p className="small muted">Paired results compare the two policies seed by seed. {R.paired_differences[Object.keys(R.paired_differences)[0]]?.outcomes.tie_rule.replace(/^./, (x) => x.toUpperCase())}. Interval: {R.ci_method}.</p>
+      <details className="ld-more" data-testid="full-scorecard">
+        <summary>Full scorecard: spread, overdue jobs, donor impact, and cost breakdown</summary>
+        <div className="bm-table-wrap">
+          <table className="cmp bm-card" data-testid="full-table">
+            <thead>
+              <tr><th scope="col">Per 60-day scenario</th>{order.map((p) => <th key={p} scope="col"><i className="sw" style={{ background: POLICY_COLORS[p] }} />{SHORT[p]}</th>)}</tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">On-time jobs, pooled</th>
+                {order.map((p) => <td key={p} data-testid={`ontime-jobs-${p}`}>{rate(p) === null ? "No jobs due" : `${num(svc[p].on_time_jobs)} of ${num(svc[p].jobs_due)} jobs`}</td>)}</tr>
+              <tr><th scope="row">Waiting job-days, 90th percentile</th>
+                {order.map((p) => <td key={p} data-testid={`jobdays-p90-${p}`}>{num(R.summary[p].job_days.p90, 1)}</td>)}</tr>
+              <tr><th scope="row"><Def id="overdue_at_close">Scenarios ending with overdue jobs</Def></th>
+                {order.map((p) => <td key={p} data-testid={`overdue-${p}`}>{svc[p].scenarios_ending_overdue} of {n}</td>)}</tr>
+              <tr><th scope="row"><Def id="donor_job_days">Cedar Hollow waiting job-days</Def></th>
+                {order.map((p) => <td key={p} data-testid={`donor-${p}`}>{num(R.summary[p].donor_shortage_job_days.mean, 3)}</td>)}</tr>
+              <tr><th scope="row">Mean cost, 95% CI half-width</th>
+                {order.map((p) => <td key={p} data-testid={`mean-ci-${p}`}>{money(R.summary[p].total_cost.ci95, 2)}</td>)}</tr>
+              <tr><th scope="row">Paired difference, 95% CI</th>
+                {order.map((p) => {
+                  if (p === baseline) return <td key={p} className="muted">baseline</td>;
+                  const d = pairVs(R, p, baseline)!;
+                  return <td key={p} data-testid={`paired-ci-${p}`}>{ciText(d.lo, d.hi)}</td>;
+                })}</tr>
+              <tr><th scope="row"><Def id="wins_ties_losses">Lower, tie, higher vs {SHORT[baseline]}</Def></th>
+                {order.map((p) => {
+                  if (p === baseline) return <td key={p} className="muted">baseline</td>;
+                  const d = pairVs(R, p, baseline)!;
+                  return <td key={p} data-testid={`outcomes-${p}`}>{d.lower} / {d.tie} / {d.higher}</td>;
+                })}</tr>
+              <tr className="group"><td colSpan={order.length + 1}>Cost breakdown, mean per scenario</td></tr>
+              {(["waiting", "freight", "holding", "donor"] as const).map((k) => (
+                <tr key={k}><th scope="row">{{ waiting: `Prairie Ridge waiting job-days x ${money(b.config.reward_weights.job_day)}`, freight: "Total simulated freight x 1", holding: `Holding, kit-days x ${money(b.config.reward_weights.holding_per_kit_day, 2)}`, donor: `Cedar Hollow waiting job-days x ${money(b.config.reward_weights.donor_job_day)}` }[k]}</th>
+                  {order.map((p) => <td key={p} data-testid={`part-${k}-${p}`}>{money(R.cost_parts_mean[p][k], 2)}</td>)}</tr>
+              ))}
+              <tr className="sum-row"><th scope="row">Sum, equals the mean cost</th>
+                {order.map((p) => {
+                  const sum = Object.values(R.cost_parts_mean[p]).reduce((x, y) => x + y, 0);
+                  const ok = Math.abs(sum - R.summary[p].total_cost.mean) < 0.005;
+                  return <td key={p} data-testid={`part-sum-${p}`} className={ok ? "" : "neg"}>{money(sum, 2)}{ok ? "" : " (does not reconcile)"}</td>;
+                })}</tr>
+            </tbody>
+          </table>
+        </div>
+        <p className="small muted">Paired results compare the two policies seed by seed. {R.paired_differences[Object.keys(R.paired_differences)[0]]?.outcomes.tie_rule.replace(/^./, (x) => x.toUpperCase())}. Interval: {R.ci_method}.</p>
+      </details>
     </section>
   );
 }

@@ -8,8 +8,10 @@ const ready = (page: Page) => expect(page.getByTestId("benchmark-ready")).toBeVi
 test("a benchmark link that still says view=lab opens the benchmark with its seed, pair, and day", async ({ page }) => {
   await page.goto(LEGACY);
   await ready(page);
-  await expect(page.getByTestId("tab-benchmark")).toHaveAttribute("aria-selected", "true");
-  await expect(page).toHaveURL(/view=benchmark/);
+  await expect(page.getByTestId("tab-forecast")).toHaveAttribute("aria-selected", "true");
+  await expect(page).toHaveURL(/view=forecast/);
+  await expect(page).toHaveURL(/sec=benchmark/);
+  await expect(page.getByTestId("ev-benchmark")).toHaveAttribute("open", "");
   await expect(page.getByTestId("seed-select")).toHaveValue("50008");
   await expect(page.getByTestId("baseline-select")).toHaveValue("adaptive_rule");
   await expect(page.getByTestId("policy-b")).toHaveValue("rolling_horizon");
@@ -43,12 +45,13 @@ test("scorecard: lowest observed mean, paired against the baseline, with the unc
   await ready(page);
   await expect(page.getByTestId("bench-best")).toHaveText("Rolling horizon: $410.77 per 60-day scenario");
   await expect(page.getByTestId("verdict-baseline")).toContainText("$53.81 lower mean cost than Adaptive + rule on the same seeds (95% CI $43.05 to $64.57 lower)");
-  await expect(page.getByTestId("verdict-baseline")).toContainText("Lower in 243 (81%), tied in 0 (0%), higher in 57 (19%) of 300 scenarios");
+  await expect(page.getByTestId("verdict-baseline")).toContainText("Cheaper in 243 of 300 scenarios");
   await expect(page.getByTestId("verdict-runner")).toContainText("$20.12 lower observed mean cost than Q-learning");
   await expect(page.getByTestId("verdict-runner")).toContainText("95% CI $42.95 lower to $2.72 higher");
   await expect(page.getByTestId("verdict-runner")).toContainText("the advantage is uncertain");
   await expect(page.getByTestId("ontime-adaptive_rule")).toContainText("100.0%");
-  await expect(page.getByTestId("ontime-adaptive_rule")).toContainText("5,165 of 5,165 jobs");
+  await expect(page.getByTestId("ontime-jobs-adaptive_rule")).toHaveText("5,165 of 5,165 jobs");
+  await expect(page.getByTestId("full-scorecard")).not.toHaveAttribute("open", "");
   await expect(page.getByTestId("ontime-rolling_horizon")).toContainText("98.1%");
   await expect(page.getByTestId("overdue-q_learning")).toContainText("2 of 300");
   await expect(page.getByTestId("outcomes-rolling_horizon")).toContainText("243 / 0 / 57");
@@ -94,7 +97,7 @@ test("a copied replay day reopens on that day, and the map toggles between polic
   await page.getByTestId("side-by-side").check();
   await expect(page.getByTestId("compare-stage")).toBeVisible();
   await page.getByTestId("step-forward").click();
-  await expect(page).toHaveURL(/day=13/);
+  await expect(page).toHaveURL(/bday=13/);
 });
 
 test("timeline markers on the same day are one clickable button", async ({ page }) => {
@@ -121,4 +124,18 @@ test("data and methods: provenance, what is synthetic, and the opening-plus-oper
   await page.getByTestId("basis-opening").click();
   await expect(page.getByTestId("basis-formula")).toContainText("ABC $17,988, CP-SAT $17,992");
   await expect(page.getByTestId("lifecycle-matrix").locator("tbody td")).toHaveCount(12);
+});
+
+test("dashboard charts: trade-off tooltip, sensitivity, disruption and cost-part dots", async ({ page }) => {
+  await page.goto("/?view=benchmark");
+  await ready(page);
+  const charts = ["chart-tradeoff", "chart-sensitivity", "chart-conditions", "chart-components"];
+  for (const id of charts) await expect(page.getByTestId(id)).toBeVisible();
+  await page.getByTestId("pt-rolling_horizon").hover();
+  await expect(page.getByTestId("chart-tradeoff").getByTestId("chart-tip")).toContainText("$555.20");
+  await expect(page.getByTestId("chart-tradeoff").getByTestId("chart-tip")).toContainText("98.7%");
+  await expect(page.getByTestId("chart-sensitivity")).toContainText("where Rolling horizon is lowest");
+  await expect(page.getByTestId("chart-conditions").locator("[data-testid^=dot-]")).toHaveCount(16);
+  await page.getByTestId("chart-components").getByTestId("dot-0-adaptive_rule").focus();
+  await expect(page.getByTestId("chart-components").getByTestId("chart-tip")).toContainText("Freight");
 });

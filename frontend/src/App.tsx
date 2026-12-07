@@ -1,27 +1,30 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { api, useLatest } from "./api/client";
 import type { NetworkResponse } from "./api/types";
-import DisruptionLab from "./views/DisruptionLab";
+import { migrateUrl, setViewParams, viewFromUrl, type ViewId } from "./lib/links";
+import { ScenarioProvider } from "./state/scenario";
+import { ScenarioBar } from "./components/ScenarioBar";
+import Leadership from "./views/Leadership";
+import Planner from "./views/Planner";
 
-const OpeningStock = lazy(() => import("./views/OpeningStock"));
-const Replenishment = lazy(() => import("./views/Replenishment"));
-const PolicyBenchmark = lazy(() => import("./views/PolicyBenchmark"));
+const DigitalTwin = lazy(() => import("./views/DigitalTwin"));
+const Forecast = lazy(() => import("./views/Forecast"));
 
-import { setViewParams, viewFromUrl, type ViewId } from "./lib/links";
 const VIEWS: [ViewId, string][] = [
-  ["lab", "Network and Disruption Lab"],
-  ["opening", "Opening Stock"],
-  ["replenishment", "Replenishment"],
-  ["benchmark", "Policy Benchmark"],
+  ["leadership", "Leadership"],
+  ["planner", "Planner"],
+  ["twin", "Digital Twin"],
+  ["forecast", "Forecast & Impact"],
 ];
 
 function initialView(): ViewId {
+  migrateUrl();
   return viewFromUrl(window.location.search);
 }
 
 export default function App() {
   const net = useLatest<NetworkResponse>();
-  const [view, setView] = useState<ViewId>(initialView);
+  const [view, setViewRaw] = useState<ViewId>(initialView);
   const prefersReduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const [reducedMotion, setReducedMotion] = useState<boolean>(!!prefersReduced);
 
@@ -30,7 +33,12 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // the address keeps only the active view's parameters, so a copied link restores that screen
+  const setView = useCallback((v: ViewId) => {
+    setViewRaw(v);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  // the address keeps the scenario on every view, plus the view's own parameters
   useEffect(() => {
     setViewParams(view);
   }, [view]);
@@ -68,12 +76,17 @@ export default function App() {
       )}
       {!net.data && !net.error && <div className="empty">Loading network</div>}
       {net.data && (
-        <Suspense fallback={<div className="empty">Loading view</div>}>
-          {view === "lab" && <DisruptionLab net={net.data.network} reducedMotion={reducedMotion} />}
-          {view === "opening" && <OpeningStock net={net.data.network} reducedMotion={reducedMotion} />}
-          {view === "replenishment" && <Replenishment net={net.data.network} reducedMotion={reducedMotion} />}
-          {view === "benchmark" && <PolicyBenchmark net={net.data.network} reducedMotion={reducedMotion} />}
-        </Suspense>
+        <ScenarioProvider net={net.data.network} view={view} setView={setView} reducedMotion={reducedMotion}>
+          <ScenarioBar />
+          <main className="page" data-view={view}>
+            <Suspense fallback={<div className="empty">Loading view</div>}>
+              {view === "leadership" && <Leadership />}
+              {view === "planner" && <Planner />}
+              {view === "twin" && <DigitalTwin />}
+              {view === "forecast" && <Forecast />}
+            </Suspense>
+          </main>
+        </ScenarioProvider>
       )}
     </div>
   );

@@ -236,7 +236,7 @@ export interface DonorCapacity {
 export interface InterviewResult {
   scenario_id: string;
   scenario_name: string;
-  inputs: { delay_days: number; donor_extra_job: boolean; job_day_cost: number; horizon_days: number; demand_extra_jobs: number };
+  inputs: { delay_days: number; donor_extra_job: boolean; job_day_cost: number; horizon_days: number; demand_extra_jobs: number; transfer_lead_days: number; expedite_lead_days: number };
   snapshot: {
     focus_location: string;
     focus_part: string;
@@ -290,6 +290,8 @@ export interface InterviewRequest {
   donor_extra_job: boolean;
   job_day_cost?: number | null;
   demand_extra_jobs?: number;
+  transfer_lead_days?: number | null;
+  expedite_lead_days?: number | null;
 }
 
 export interface PlanEvaluation {

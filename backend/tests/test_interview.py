@@ -88,3 +88,18 @@ def test_break_even_cost_is_an_explicit_tie(donor):
     assert t["score"] == 240 and t["score_arithmetic"].endswith("= 240")
     above = evaluate_interview(ScenarioInputs(delay_days=5, donor_extra_job=donor, job_day_cost=pw["break_even_exact"] + 0.01))
     assert above["ranking"]["recommended"] == "expedite" and above["ranking"]["tied"] == []
+
+
+def test_slower_transfer_lead_time_moves_the_transfer_arrival(base):
+    slow = evaluate_interview(ScenarioInputs(delay_days=5, transfer_lead_days=3))
+    assert opt(base, "transfer")["action"]["eta_day"] == 1
+    assert opt(slow, "transfer")["action"]["eta_day"] == 3
+    assert slow["inputs"]["transfer_lead_days"] == 3 and base["inputs"]["transfer_lead_days"] == 1
+    # the same 3 kits, two days later: the three helped jobs wait two more days each
+    assert opt(slow, "transfer")["action"]["qty"] == 3
+    assert opt(slow, "transfer")["metrics"]["job_days_waiting"] == opt(base, "transfer")["metrics"]["job_days_waiting"] + 6
+
+
+def test_lead_time_faster_than_the_route_is_rejected():
+    with pytest.raises(ValueError):
+        evaluate_interview(ScenarioInputs(delay_days=5, expedite_lead_days=0))

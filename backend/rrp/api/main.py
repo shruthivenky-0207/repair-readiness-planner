@@ -59,7 +59,10 @@ def network() -> dict:
 @app.post("/api/scenarios/interview/run", response_model=RunEnvelope)
 def run_interview(req: InterviewRunRequest) -> RunEnvelope:
     params = req.model_dump()
-    result = evaluate_interview(ScenarioInputs(**params))
+    try:
+        result = evaluate_interview(ScenarioInputs(**params))
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
     summary = {
         "recommended": result["ranking"]["recommended"],
         "donor_feasible_qty": result["donor_capacity"]["feasible_qty"],

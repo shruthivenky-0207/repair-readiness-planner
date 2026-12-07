@@ -11,7 +11,9 @@ It answers four planning questions for a new service center:
 
 This is an independent portfolio project. It is not affiliated with Tesla and makes no claims about Tesla's systems, data, or policies. Facilities, parts, costs, jobs, and disruptions are synthetic. One benchmark mode borrows the month-to-month shape of demand from a public dataset, described under [External data](#external-data).
 
-![Disruption Lab first screen: the late shipment, 5 of 6 jobs blocked, the transfer recommendation, and the wait, transfer, expedite comparison](docs/screenshots/disruption-lab.png)
+![Leadership view: one missing part is holding up five repairs, the transfer decision, three measures, and the repair readiness strip](docs/screenshots/leadership.png)
+
+The dashboard has four connected views on one shared scenario: **Leadership**, **Planner**, **Digital Twin**, and **Forecast & Impact**.
 
 A repair is **parts-ready** when every part in its kit is reserved for it. The simulator reserves the whole kit in one operation, so a job holds all of its parts or none, and two jobs never claim the same unit.
 
@@ -52,54 +54,58 @@ curl -s http://localhost:5173/api/health
 
 ## 90-second walkthrough
 
-**Planner: one shipment, one decision today.**
+One path through all four views. Every view reads the same completed run, so the run id in the header stays the same as you switch tabs.
 
-1. Open http://localhost:5173. **Network and Disruption Lab** opens on the decision, not the map. The top strip says SH-1001 (5 mounting kits) is 5 days late, due day 2 and now day 7; **5 of 6 jobs** at Prairie Ridge are missing parts; and kits are needed by **day 1**, the earliest day a recovery shipment can arrive.
-2. Read the recommendation: **Transfer 3 kits from Cedar Hollow.** Prairie Ridge has 1 of 6 jobs parts-ready today. The transfer gets 4 of 6 parts-ready by day 1; PRR-J5 and PRR-J6 wait until day 7. Cedar Hollow has 6 unreserved, 2 committed in the window, and 1 protected, so 3 are transferable.
-3. Read the comparison beside it. Jobs parts-ready by day 1: 1, 4, and 6 of 6. Waiting job-days: 30, 12, 0. Added freight $0, $45, $240 and waiting penalty $450, $180, $0 are listed separately, then summed into the modeled decision cost: **$450, $225, $240**. The sentence underneath says expedite spends $195 more freight, readies 2 more jobs by day 1, avoids 12 more job-days, costs $15 more at $15 per job-day, and ties at **$16.25**. Click **Break-even $16.25**: the tie goes to transfer, the lower-freight option. Click **$15** to go back.
-4. Click **Add donor repair** next to the Cedar Hollow breakdown. Committed kits go from 2 to 3, so transferable kits fall from 3 to 2. With 2 kits, transfer readies 3 of 6 by day 1 and costs $315, so **Expedite 5 kits from Trinity DC** ($240) becomes the recommendation, and the note says why. Click **Remove donor repair**.
-5. Scroll to **Replay**. The route line states what the selected option ships, where, and when, and which bays it changes. Drag the scrubber or click a milestone (**Day 0 Dispatch**, **Day 1 Arrival**, **Day 1 Parts-ready**): the selected-day panel updates, while the comparison above stays fixed at day 1 and the full run. Click bay **PRR-J3** to trace its kit to each source. **Copy link to this view** reproduces the inputs, option, and day.
+1. **Leadership (0:00).** Open http://localhost:5173. The headline reads **One missing part is holding up five repairs.** SH-1001 with 5 mounting kits is 5 days late and now lands on day 7. The decision line says **Transfer 3 mounting kits from Cedar Hollow today: 4 of 6 jobs have all parts by day 1, the rest by day 7.** The three measures: 4 of 6 jobs with all parts by day 1, 3 jobs sooner than the baseline (Opening scenario, Wait), and +$45 extra freight. Click **Select transfer as the plan**.
+2. **Readiness strip (0:15).** Six tiles in three groups: ready today (PRR-J1), projected ready by day 1 (PRR-J2, PRR-J3, PRR-J4), still waiting after day 1 (PRR-J5, PRR-J6). Click **PRR-J5** for the reason it waits and a link to its bay in the twin. The paired dots below compare the baseline and this run on five measures, each on its own scale with the difference written out.
+3. **Digital Twin, donor shelf (0:30).** Open **Digital Twin** and click **Go to donor stock**. The camera moves inside Cedar Hollow to the mounting kit bin. The inspection panel lists 6 kits: 2 committed to CDH-J1 and CDH-J2, 1 protected, 3 transferable.
+4. **Add a donor repair (0:45).** In the walkthrough panel, click step 4, **Add a donor repair** (or tick **Donor repair at Cedar Hollow** in the controls). The header shows **Calculating** with the pending change until the new run lands. Then committed kits go from 2 to 3 and transferable kits fall from **3 to 2**. The plan stays Transfer, now 2 kits, and the header notes that Expedite now ranks first.
+5. **Forecast & Impact (1:00).** Open **Forecast & Impact**. Three timelines share one day cursor: supply to Prairie Ridge, kits on hand, and jobs with all parts. The trace on the right reads: donor repair added, kits committed 2 to 3, kits free to transfer 3 to 2, transfer shipment 3 kits to 2 kits arriving day 1, jobs with all parts on day 1 4 to 3, waiting job-days 12 to 18. **Replay this change in the Digital Twin** goes back to the donor shelf.
+6. **Planner (1:15).** Open **Planner**. The queue now reads **Move 2 mounting kits from Cedar Hollow**, and the stock-to-action flow splits Cedar Hollow's shelf into 3 committed, 1 protected, and 2 transferable. **Reset** in the header returns to the opening scenario.
 
-**Leadership: which replenishment policy to run.**
+## The four views
 
-6. Open **Policy Benchmark**. The scorecard covers 300 held-out scenarios against a named baseline (Adaptive + rule, selectable). It shows the policy with the lowest observed mean modeled operating cost, the paired difference with its 95% interval, lower/tie/higher counts, on-time rate with the job counts behind it, waiting job-days with the 90th percentile, scenarios ending with overdue jobs, Cedar Hollow impact, and a cost breakdown that sums to the mean.
-7. Click **Replay the costliest loss**. The selected 60-day scenario reconciles each policy's cost into waiting, freight, holding, and donor charges, then shows the first day the two policies decided differently: what each could see, what was feasible, what it chose, and what followed. The replay day below has one map with a policy toggle.
+| View | Question it answers | What is on it |
+| --- | --- | --- |
+| Leadership | What is wrong, what do we do, and what does it buy? | Headline, one-sentence decision, three measures, repair readiness strip, paired-dot comparison with the baseline, methods behind a details panel |
+| Planner | Which action, how many, from where, by when, for which jobs? | Ranked action queue with alternatives, donor commitments, inventory position and feasibility; repair deadline timeline (proposed or baseline); stock-to-action flow |
+| Digital Twin | Where are the parts and the trucks, and what changes when an input changes? | Real-time 3D network and facility interiors (receiving dock, racks, staging, service bays), walkthrough, docked scenario controls, inspection panel, shared playhead, camera shortcuts, 2D fallback |
+| Forecast & Impact | How does the change play out over the run? | Baseline and current run on one axis: supply events, kits on hand, jobs with all parts; first downstream change traced step by step; side summary; evidence (opening stock, policy benchmark, replenishment) |
 
-## Before and after this revision
+Leadership is the screenshot at the top of this page.
 
-| Before | After |
+![Planner: ranked actions, the selected action's detail, the repair deadline timeline, and the stock-to-action flow](docs/screenshots/planner.png)
+
+![Digital Twin inside Cedar Hollow after a donor repair was added: the mounting kit bin, the walkthrough, and the controls](docs/screenshots/digital-twin.png)
+
+![Forecast & Impact: three synchronized timelines, the summary, and the change trace after the donor repair](docs/screenshots/forecast.png)
+
+The twin's [network view](docs/screenshots/digital-twin-network.png) shows the delayed route from Trinity DC with cones and the proposed transfer route lit. Leadership is also checked [390 px wide](docs/screenshots/leadership-narrow.png).
+
+### One scenario across the views
+
+- **The header** on every view shows the scenario, its run id, the plan, the selected day, and the baseline. While a run is calculating it says what changed and that the results on screen are from the previous run. Requests are latest-wins, so a slow response never replaces a newer one.
+- **The baseline** starts as the opening scenario with Wait. **Pin as baseline** makes the current scenario and plan the comparison; **Reset baseline** goes back.
+- **Inputs** (shipment delay, donor repair, walk-in demand, cost of a waiting job-day, transfer and expedite lead times) are edited in the twin's control panel. Sliders commit when released, so a drag sends one request.
+- **Selection carries over.** A job chosen in the Planner or the readiness strip opens its bay in the twin and is marked on the Forecast readiness timeline.
+- **State persists** across tab switches and reloads (session storage plus the address bar).
+
+Share link parameters: `view` (leadership, planner, twin, forecast), `delay`, `donor`, `walkins`, `cost`, `tlead`, `elead`, `option`, `day`, `job`, `base`. On Forecast, `sec` opens an evidence section (opening, benchmark, replenishment), and the benchmark keeps `dataset`, `seed`, `a`, `b`, and `bday`. Older links still work: `view=lab` opens the twin, and `view=benchmark`, `view=opening`, and `view=replenishment` open the matching Forecast section.
+
+### Measures on the four views
+
+| Measure | Definition |
 | --- | --- |
-| ![Earlier Disruption Lab: network scene first, decision in a side panel](docs/screenshots/before-disruption-lab.png) | ![Disruption Lab with the recommendation and comparison first](docs/screenshots/disruption-lab.png) |
+| Jobs with all parts by day X | Prairie Ridge jobs whose kit is fully reserved on or before the selected day X, shown as "4 of 6". |
+| Jobs sooner than the baseline | Jobs whose parts-ready day is earlier in this run than in the baseline run. A job unresolved in the baseline counts as later than any ready day. |
+| Extra freight | Added freight of the plan minus added freight of the baseline plan, both measured over Wait. |
+| Day every job has its parts | The first day all Prairie Ridge jobs are parts-ready; "still waiting at end of run" when that never happens by day 9. |
+| Waiting job-days | Per job, max(0, parts-ready day minus need date), summed; see the full definition under [KPI definitions](#kpi-definitions). |
+| Modeled decision cost | Added freight plus the cost of one waiting job-day times waiting job-days at Prairie Ridge and Cedar Hollow. |
+| Transferable donor kits | Unreserved donor kits minus kits committed to donor jobs in the window minus the protected reserve. |
+| First downstream change | The same plan run under the baseline inputs and under the current inputs; each step names the first quantity that differs, in order. |
 
-The earlier Lab opened on the 3D scene and kept the decision in a side panel with keyboard hints, run hashes, a compare mode, and a second donor button. The redesign puts the decision first and the scene below it, with one control per action.
-
-| Donor repair added | Break-even tie | Replay with milestones |
-| --- | --- | --- |
-| ![Donor repair: transferable 3 to 2, expedite recommended](docs/screenshots/disruption-donor.png) | ![Tie at the break-even cost](docs/screenshots/disruption-tie.png) | ![Replay of the transfer with the selected-day panel and labeled milestones](docs/screenshots/disruption-replay.png) |
-
-The Lab is also checked at [1280 x 720](docs/screenshots/disruption-lab-1280.png) and [390 px wide](docs/screenshots/disruption-lab-narrow.png).
-
-### Numbers corrected in this revision
-
-- **On-time rate counted scenarios with no jobs as 100%.** 135 of the 300 External Benchmark scenarios have no Prairie Ridge job due; each used to add a perfect score to the average. The rate is now pooled over due jobs (for example Rolling horizon 5,067 of 5,165) and a scenario with no jobs due shows **No jobs due**.
-- **Seed 50008 looked like a service result.** Both policies showed zero waiting job-days and 100% on time, but the scenario has no Prairie Ridge jobs at all. Its $85 difference is $28 of Prairie Ridge freight plus $57 of holding (468 against 240 kit-days at $0.25), which the scenario view now spells out.
-- **A job still missing parts at the cutoff counted one day too many.** Waiting now runs through the close of the last simulated day. Q-learning's Interview mean moved from $600.91 to $600.26 and Fixed min/max from $590.96 to $590.71; the ranking did not change.
-- **"Cheaper in 23% of scenarios" counted ties as losses.** Rolling horizon against Q-learning on the External Benchmark is lower in 68, tied in 136, and higher in 96 of 300.
-- **The break-even used Prairie Ridge job-days only, and the score used total freight.** Both now match the ranking rule: added freight over Wait, and job-days at Prairie Ridge and Cedar Hollow.
-- **A benchmark link opened the Lab.** Links that carried benchmark parameters with view=lab now open Policy Benchmark with the dataset, seed, pair, and day.
-
-Glitches fixed in the earlier revision, still covered by browser tests: stacked timeline markers, Space on a focused button also toggling playback, scrubbing not pausing playback, and the Lab resetting after a tab switch.
-
-## What each view shows
-
-| View | Question | Main controls |
-| --- | --- | --- |
-| Network and Disruption Lab | Wait, transfer, or expedite for the late kit shipment, decided today | delay, walk-ins, reset, copy link; cost of one waiting job-day with Break-even; Add donor repair beside the donor breakdown; replay option, camera views, Follow shipment, Highlight jobs ready sooner, bay board and kit trace, milestones |
-| Opening Stock | Stock locally or pool at the DC; ABC rule or CP-SAT | budget, DC lead time, minimum critical coverage (live solve), plan and site in 3D, part selection |
-| Replenishment | When and how much to reorder; fixed or adaptive min/max | part, demand multiplier, actual lead time; click or drag the kits chart to set the day |
-| Policy Benchmark | Which replenishment policy to run, what service it delivers, what it costs, and where it loses | dataset, baseline, copy link; example replays; seed and compared policy; one map with a policy toggle or side by side; first and next decision difference |
-
-Share links: `?view=lab&delay=&donor=&cost=&walkins=&option=&day=&bay=` and `?view=benchmark&dataset=&seed=&a=&b=&day=`, where `a` is the baseline and `b` the compared policy.
+The interview run is deterministic, so the four views show no ranges. Intervals appear only where many scenarios stand behind them: the opening-stock evaluation and the policy benchmark, under Evidence on Forecast & Impact.
 
 ![Policy Benchmark scorecard against the Adaptive + rule baseline](docs/screenshots/policy-benchmark.png)
 
@@ -108,11 +114,11 @@ Share links: `?view=lab&delay=&donor=&cost=&walkins=&option=&day=&bay=` and `?vi
 ```mermaid
 flowchart LR
   subgraph UI["React + TypeScript (Vite)"]
-    Lab["Disruption Lab"]
-    Open["Opening Stock"]
-    Rep["Replenishment"]
-    Bench["Policy Benchmark"]
-    Scene["3D scene (React Three Fiber)\n2D SVG fallback, camera sync"]
+    State["Shared scenario: inputs, run, day,\nbaseline, selected job"]
+    Lead["Leadership"]
+    Planr["Planner"]
+    Twin["Digital Twin: 3D network and facility\n(React Three Fiber), 2D SVG fallback"]
+    Fc["Forecast & Impact\nevidence: opening stock, replenishment,\npolicy benchmark"]
   end
   subgraph API["FastAPI: validation and serialization"]
     R1["/api/scenarios/interview/run"]
@@ -130,7 +136,7 @@ flowchart LR
   end
   DB[("SQLite: scenarios,\nrun history, benchmarks")]
   Files[("fixtures/*.json\nresults/*.json\nexternal/carparts_patterns.json")]
-  Lab & Open & Rep & Bench --> Scene
+  State --> Lead & Planr & Twin & Fc
   UI -- "typed JSON over /api (Vite proxy)" --> API
   API --> Plan & Sim & Learn
   Plan & Sim & Learn --> Dom
@@ -149,13 +155,13 @@ The backend does all inventory arithmetic, scoring, ranking, and policy evaluati
 | `backend/rrp/simulation` | Daily event loop, interview scenario, replenishment runs, run comparison |
 | `backend/rrp/learning` | Benchmark environment, four policies, Q-learning, evaluation |
 | `backend/rrp/api` | FastAPI routes and request schemas |
-| `frontend/src` | Views, shared scene, timeline, typed API client |
+| `frontend/src` | Four views, shared scenario state (`state/scenario.tsx`), twin scene, timeline, typed API client |
 
 ## Methods
 
 ### KPI definitions
 
-Every number on screen names its scope (one job, the decision group, one replay day, one 60-day scenario, or the held-out set), its unit, its baseline when it is a difference, and which direction is better. The **?** next to a label opens the same text. The code is `rrp.simulation.engine.job_metrics`, `rrp.simulation.scenario`, and `rrp.learning.benchmark`.
+Every number on screen names its scope (one job, the decision group, one replay day, one 60-day scenario, or the held-out set), its unit, its baseline when it is a difference, and which direction is better. Leadership keeps formulas and methods behind a details panel. The code is `rrp.simulation.engine.job_metrics`, `rrp.simulation.scenario`, and `rrp.learning.benchmark`.
 
 | Measure | Definition |
 | --- | --- |
@@ -164,7 +170,7 @@ Every number on screen names its scope (one job, the decision group, one replay 
 | Jobs parts-ready by day X | Jobs in a named group (Prairie Ridge jobs open on day 0) with parts-ready day on or before X, shown as "4 of 6". X is the earliest day a feasible recovery shipment can arrive. |
 | On-time parts-ready rate | Jobs due in the window that are parts-ready on or before their need date, divided by all jobs due. Unresolved jobs stay in the denominator. No jobs due shows **No jobs due**. The scorecard pools jobs across scenarios. |
 | Overdue at close of day X | Jobs due on or before X whose kit is incomplete at that day's closing snapshot. A job due today can be overdue at close with zero waiting days so far. |
-| Waiting job-days | Per job, max(0, parts-ready day - need date). A job still missing parts at the cutoff counts through the close of the last simulated day (day 9 in the Lab, day 59 in the benchmark) and is also reported as overdue. Five jobs due day 1 and ready day 7 are 30. |
+| Waiting job-days | Per job, max(0, parts-ready day - need date). A job still missing parts at the cutoff counts through the close of the last simulated day (day 9 in the interview run, day 59 in the benchmark) and is also reported as overdue. Five jobs due day 1 and ready day 7 are 30. |
 | Jobs ready sooner than Wait | Jobs parts-ready earlier than under Wait. A job unresolved under Wait counts as later than any ready day in the run; a job unresolved under both is not counted. |
 | Added freight | Shipping expense of the option minus the shipping expense under Wait. "Total simulated freight" is the network-wide total, including Cedar Hollow's own reorders. |
 | Modeled decision cost | Added freight + $15 x waiting job-days at Prairie Ridge and Cedar Hollow, so a transfer that delays the donor pays for it. Lowest wins; a tie goes to the lower-freight option. Break-even = extra freight of expedite over its competitor (transfer, or wait when no transfer is possible) / extra job-days it avoids; there is no break-even when expedite avoids nothing more. |
@@ -366,14 +372,15 @@ Training, tuning, and evaluation are seeded. On the pinned package versions, `tr
 ## Tests
 
 ```bash
-make test        # 80 backend tests: KPI contract (waiting formula, no jobs due, due-today overdue, unresolved at cutoff),
-                 # fixture table and break-even, donor toggle, zero donor capacity, no-threshold case, pooled on-time rate,
+make test        # 82 backend tests: KPI contract (waiting formula, no jobs due, due-today overdue, unresolved at cutoff),
+                 # fixture table and break-even, donor toggle, lead-time inputs, zero donor capacity, pooled on-time rate,
                  # tie counting and pair orientation, cost reconciliation, seed 50008, conservation, CP-SAT, policies
 make typecheck   # frontend TypeScript check
 make build       # frontend production build
-make e2e         # 34 Playwright tests: Lab first screen and fixture numbers, donor toggle, exact tie, no-delay tie,
-                 # scrub versus fixed comparison, milestones, Lab share link, legacy benchmark link, seed 50008
-                 # reconciliation, scorecard and baseline switch, cost breakdown sums, example replays, WebGL fallback
+make e2e         # 21 Playwright tests: the full four-view path (transfer 3 to 2 kits, one run id everywhere),
+                 # Planner job to twin bay to Forecast marker, rapid edits, tab switches and reload, pinned baseline,
+                 # keyboard, reduced motion, WebGL fallback, 390 px layout, older links, opening stock,
+                 # replenishment, benchmark scorecard, seed 50008 reconciliation, example replays
 ```
 
 Before the first `make e2e`, install the browser once: `cd frontend && npx playwright install chromium`. The e2e tests start both servers if they are not running.
@@ -401,7 +408,7 @@ Before the first `make e2e`, install the browser once: `cd frontend && npx playw
 
 ## Keyboard
 
-Every action has one visible control. Replays also take Space (play or pause), Left and Right (step one day), and Esc (clear the selected bay in the Lab).
+Every action has one visible control, and every object in the twin's 2D view is a button. In the twin, Space plays or pauses and Left and Right step one day. The Forecast timelines take Left and Right on the focused chart to move the shared day. Readiness tiles open with Enter.
 
 ## License and notices
 

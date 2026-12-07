@@ -20,6 +20,8 @@ class InterviewRunRequest(BaseModel):
     donor_extra_job: bool = False
     job_day_cost: float | None = Field(default=None, ge=0, le=500)
     demand_extra_jobs: int = Field(default=0, ge=0, le=10)
+    transfer_lead_days: int | None = Field(default=None, ge=1, le=10)
+    expedite_lead_days: int | None = Field(default=None, ge=1, le=10)
 
 
 class RunEnvelope(BaseModel):
