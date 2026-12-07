@@ -77,6 +77,9 @@ jobs:
   docker:
     name: Render image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - name: Build the image Render deploys
@@ -91,3 +94,27 @@ jobs:
       - name: Container log
         if: always()
         run: docker logs rrp || true
+      - name: Publish the tested image to GitHub Container Registry (private, like the repo)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}
+          docker tag rrp "$IMAGE:latest"
+          docker tag rrp "$IMAGE:${GITHUB_SHA::7}"
+          docker push "$IMAGE:latest"
+          docker push "$IMAGE:${GITHUB_SHA::7}"
+
+  devcontainer:
+    name: Codespaces container
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the dev container as Codespaces does and check the running app
+        uses: devcontainers/ci@v0.3
+        with:
+          push: never
+          runCmd: |
+            for i in $(seq 1 90); do curl -sf http://localhost:5173/api/health && break; sleep 2; done
+            curl -sf http://localhost:5173/api/health | grep -q '"status":"ok"'
+            curl -sf http://localhost:5173/ | grep -q '<div id="root">'
+            tail -5 /tmp/rrp-dev.log

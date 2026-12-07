@@ -62,7 +62,22 @@ The repository includes a `Dockerfile` and a Render Blueprint (`render.yaml`). T
 
 Every push to `main` redeploys. CI builds the same image and checks the API and the dashboard inside it before you rely on a deploy. Free services sleep after 15 minutes without traffic, so the first visit after a pause takes about a minute; open the URL before a demo. The deployed app is reachable by anyone with the link; the code stays private.
 
-To run the same image locally: `docker build -t rrp . && docker run -p 8000:8000 rrp`, then open http://localhost:8000.
+## Other ways to run it
+
+All of these need access to this private repository.
+
+**Prebuilt image, no build.** CI publishes every tested commit on `main` to GitHub Container Registry. The package is private like the repo, so log in once with a GitHub token that has `read:packages` (`gh auth token` works if your gh login has that scope):
+
+```bash
+echo "$(gh auth token)" | docker login ghcr.io -u YOUR_GITHUB_USERNAME --password-stdin
+docker run -p 8000:8000 ghcr.io/shruthivenky-0207/repair-readiness-planner:latest
+```
+
+Then open http://localhost:8000. Tags: `latest` and the short commit id.
+
+**GitHub Codespaces, nothing to install.** On the repository page choose **Code > Codespaces > Create codespace on main**. The container installs uv, Python 3.12, Node 22, and the pinned packages, then starts both servers; the dashboard opens on port 5173 when it is ready (about 3 to 5 minutes the first time). If it does not open, use the **Ports** tab, or run `bash .devcontainer/start.sh`. Server log: `/tmp/rrp-dev.log`.
+
+**Docker from source.** `docker build -t rrp . && docker run -p 8000:8000 rrp`, then open http://localhost:8000.
 
 ## 90-second walkthrough
 
