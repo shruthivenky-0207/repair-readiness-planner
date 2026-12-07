@@ -1,0 +1,11 @@
+# Render Blueprint: New > Blueprint in the Render dashboard, then pick this repository.
+services:
+  - type: web
+    name: repair-readiness-planner
+    runtime: docker
+    plan: free
+    region: oregon
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true

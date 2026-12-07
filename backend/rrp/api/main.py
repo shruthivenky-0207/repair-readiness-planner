@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from rrp.api.schemas import (ExplainRequest, InterviewRunRequest, OpeningNetworkRequest, OpeningStockRequest,
                              ReplenishmentCompareRequest, ReplenishmentRequest, RunEnvelope)
@@ -254,3 +258,21 @@ def explain(req: ExplainRequest) -> dict:
     if not cached:
         _explain_cache[key] = explain_interview(run["result"], intent)
     return {**_explain_cache[key], "run_id": req.run_id, "input_hash": run["input_hash"], "cached": cached}
+
+
+# ---------------------------------------------------------------- production: serve the built dashboard
+# When RRP_STATIC_DIR points at the Vite build (frontend/dist), the API also serves the dashboard on the same
+# origin, so the browser's relative /api calls need no proxy. Registered last, so every /api route wins.
+_static_dir = os.environ.get("RRP_STATIC_DIR")
+if _static_dir and Path(_static_dir, "index.html").is_file():
+    _root = Path(_static_dir).resolve()
+    app.mount("/assets", StaticFiles(directory=_root / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def dashboard(path: str) -> FileResponse:
+        if path.startswith("api/"):
+            raise HTTPException(404, "Not found")
+        target = (_root / path).resolve()
+        if path and target.is_file() and _root in target.parents:
+            return FileResponse(target)
+        return FileResponse(_root / "index.html", headers={"Cache-Control": "no-cache"})

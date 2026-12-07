@@ -52,6 +52,18 @@ curl -s http://127.0.0.1:8000/api/health
 curl -s http://localhost:5173/api/health
 ```
 
+## Deploy on Render
+
+The repository includes a `Dockerfile` and a Render Blueprint (`render.yaml`). The image builds the dashboard, installs the pinned backend, and runs one web service: FastAPI serves the API under `/api` and the dashboard on every other path, so no proxy or CORS setup is needed. On startup the service loads the fixtures and saved results into SQLite inside the container; nothing persists between deploys, and nothing needs to.
+
+1. In the Render dashboard choose **New > Blueprint** and connect GitHub. Because the repository is private, grant Render access to `repair-readiness-planner`.
+2. Pick the repository and the `main` branch. Render reads `render.yaml` and proposes one free web service, `repair-readiness-planner`, with the health check `/api/health`.
+3. Click **Apply**. The first build takes a few minutes (npm, OR-Tools). The dashboard is then at `https://repair-readiness-planner.onrender.com` or the URL Render shows; if the name is taken, Render adds a suffix.
+
+Every push to `main` redeploys. CI builds the same image and checks the API and the dashboard inside it before you rely on a deploy. Free services sleep after 15 minutes without traffic, so the first visit after a pause takes about a minute; open the URL before a demo. The deployed app is reachable by anyone with the link; the code stays private.
+
+To run the same image locally: `docker build -t rrp . && docker run -p 8000:8000 rrp`, then open http://localhost:8000.
+
 ## 90-second walkthrough
 
 One path through all four views. Every view reads the same completed run, so the run id in the header stays the same as you switch tabs.

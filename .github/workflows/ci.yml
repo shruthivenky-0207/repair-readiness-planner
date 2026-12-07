@@ -73,3 +73,21 @@ jobs:
           name: playwright-report
           path: frontend/playwright-report
           retention-days: 7
+
+  docker:
+    name: Render image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image Render deploys
+        run: docker build -t rrp .
+      - name: Start it and check the API and the dashboard
+        run: |
+          docker run -d -p 8000:8000 -e PORT=8000 --name rrp rrp
+          for i in $(seq 1 60); do curl -sf http://localhost:8000/api/health && break; sleep 2; done
+          curl -sf http://localhost:8000/api/health | grep -q '"benchmark_available":true'
+          curl -sf "http://localhost:8000/?view=twin" | grep -q '<div id="root">'
+          curl -sf -X POST http://localhost:8000/api/scenarios/interview/run -H 'content-type: application/json' -d '{}' | grep -q '"run_id"'
+      - name: Container log
+        if: always()
+        run: docker logs rrp || true
